@@ -16,6 +16,12 @@ export const XINZO_MOUNTAIN_SECTORS = [
     name: 'Montes de Baronzás, Boado, Pidre & San Mamede (Noreste)',
     shortName: 'Monte de Baronzás, Pidre & San Mamede (NE)',
     description: 'Pistas forestales, senderos de monte y cortafuegos entre Baronzás, Boado, Pidre y Laroá evitando la carretera OU-1102.',
+    entryLat: 42.0680,
+    entryLng: -7.7015,
+    dirLat: 0.0150,
+    dirLng: 0.0180,
+    perpLat: 0.0035,
+    perpLng: -0.0035,
     targetLat: 42.0710,
     targetLng: -7.6920,
     titlePrefix: 'Ruta Monte de Baronzás, Pidre & Laroá',
@@ -25,6 +31,12 @@ export const XINZO_MOUNTAIN_SECTORS = [
     name: 'Montes de Allariz & Vilar de Santos (Noroeste)',
     shortName: 'Montes de Allariz & Vilar de Santos (NO)',
     description: 'Pistas forestales y senderos en la Reserva da Biosfera de Allariz, subiendo por Vilar de Santos hacia cotas de 850m-900m.',
+    entryLat: 42.0750,
+    entryLng: -7.7520,
+    dirLat: 0.0140,
+    dirLng: -0.0180,
+    perpLat: 0.0035,
+    perpLng: 0.0035,
     targetLat: 42.0880,
     targetLng: -7.7820,
     titlePrefix: 'Ruta Montes de Allariz & Vilar de Santos',
@@ -34,6 +46,12 @@ export const XINZO_MOUNTAIN_SECTORS = [
     name: 'Serra de Cualedro & Montes de Larouco (Sureste)',
     shortName: 'Serra de Cualedro (SE)',
     description: 'Crestas de montaña, parques eólicos y pistas de monte de Cualedro y San Martiño (800m-1000m).',
+    entryLat: 42.0450,
+    entryLng: -7.7020,
+    dirLat: -0.0150,
+    dirLng: 0.0170,
+    perpLat: 0.0035,
+    perpLng: 0.0035,
     targetLat: 42.0250,
     targetLng: -7.6850,
     titlePrefix: 'Ruta Serra de Cualedro & Larouco',
@@ -43,11 +61,137 @@ export const XINZO_MOUNTAIN_SECTORS = [
     name: 'Montes de Rairiz de Veiga & Leboreiro (Suroeste)',
     shortName: 'Montes de Rairiz (SO)',
     description: 'Senderos tradicionales y pistas de monte hacia Congostro y la falda de la Serra do Leboreiro (750m-950m).',
+    entryLat: 42.0480,
+    entryLng: -7.7480,
+    dirLat: -0.0140,
+    dirLng: -0.0180,
+    perpLat: 0.0035,
+    perpLng: -0.0035,
     targetLat: 42.0420,
     targetLng: -7.7780,
     titlePrefix: 'Ruta Montes de Rairiz & Leboreiro',
   },
 ];
+
+/**
+ * Distancia plana rápida en metros entre dos coordenadas [lon, lat].
+ */
+function distMetersLonLat(a: number[], b: number[]): number {
+  const R = 6371000;
+  const dLat = ((b[1] - a[1]) * Math.PI) / 180;
+  const dLon = ((b[0] - a[0]) * Math.PI) / 180;
+  const lat1 = (a[1] * Math.PI) / 180;
+  const lat2 = (b[1] * Math.PI) / 180;
+  const x = dLon * Math.cos((lat1 + lat2) * 0.5);
+  const y = dLat;
+  return R * Math.sqrt(x * x + y * y);
+}
+
+/**
+ * Calcula la longitud total en metros de una polilínea GeoJSON [[lon, lat, ele?], ...].
+ */
+function calcPolylineMeters(pts: number[][]): number {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) {
+    total += distMetersLonLat(pts[i - 1], pts[i]);
+  }
+  return total;
+}
+
+/**
+ * Recorta automáticamente los "salientes" (ramales de ida y vuelta en callejón sin salida / 180° U-turn)
+ * generados cuando un waypoint sintético cae en una pista sin salida, conservando intacto el bucle principal
+ * y protegiendo siempre cualquier punto de paso marcado explícitamente por el usuario.
+ */
+function trimDeadEndSalientes(
+  rawCoords: number[][],
+  protectedPointsLatLng: [number, number][] = []
+): number[][] {
+  if (!rawCoords || rawCoords.length < 10) return rawCoords;
+  const cleaned = rawCoords.slice();
+
+  const isProtectedSegment = (startIdx: number, endIdx: number): boolean => {
+    if (protectedPointsLatLng.length === 0) return false;
+    for (const [pLat, pLng] of protectedPointsLatLng) {
+      const targetLonLat = [pLng, pLat];
+      for (let idx = startIdx + 1; idx < endIdx; idx++) {
+        if (distMetersLonLat(cleaned[idx], targetLonLat) < 45) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  let changed = true;
+  let iterations = 0;
+  while (changed && iterations < 16) {
+    changed = false;
+    iterations++;
+    const currentTotalM = calcPolylineMeters(cleaned);
+
+    for (let i = 2; i < cleaned.length - 2; i++) {
+      const d1 = distMetersLonLat(cleaned[i - 1], cleaned[i + 1]);
+      const stepLen1 =
+        distMetersLonLat(cleaned[i - 1], cleaned[i]) +
+        distMetersLonLat(cleaned[i], cleaned[i + 1]);
+
+      const d2 =
+        i >= 3 && i < cleaned.length - 3
+          ? distMetersLonLat(cleaned[i - 2], cleaned[i + 2])
+          : 999;
+      const stepLen2 =
+        i >= 3 && i < cleaned.length - 3
+          ? stepLen1 +
+            distMetersLonLat(cleaned[i - 2], cleaned[i - 1]) +
+            distMetersLonLat(cleaned[i + 1], cleaned[i + 2])
+          : 0;
+
+      const isUturnTip =
+        (stepLen1 > 6 && d1 <= 10) || (stepLen2 > 16 && d2 <= 14);
+      if (!isUturnTip) continue;
+
+      let k = i - 1;
+      let m = i + 1;
+      // Avanzar en cremallera hacia atrás (k) y hacia delante (m) mientras ambos lados vayan por el mismo camino (<= 22m)
+      while (k > 0 && m < cleaned.length - 1) {
+        const dBoth = distMetersLonLat(cleaned[k - 1], cleaned[m + 1]);
+        const dKeepK = distMetersLonLat(cleaned[k], cleaned[m + 1]);
+        const dKeepM = distMetersLonLat(cleaned[k - 1], cleaned[m]);
+        if (dBoth <= 22) {
+          k--;
+          m++;
+        } else if (dKeepK <= 22) {
+          m++;
+        } else if (dKeepM <= 22) {
+          k--;
+        } else {
+          break;
+        }
+      }
+
+      // Proteger el tramo inicial/final de salida y llegada a casa (tallos de rutas tipo "lollipop")
+      if (k < 12 && m > cleaned.length - 12) continue;
+
+      let spurLenM = 0;
+      for (let s = k; s < m; s++) {
+        spurLenM += distMetersLonLat(cleaned[s], cleaned[s + 1]);
+      }
+
+      if (
+        spurLenM >= 30 &&
+        spurLenM < currentTotalM * 0.52 &&
+        !isProtectedSegment(k, m)
+      ) {
+        cleaned.splice(k + 1, m - k);
+        changed = true;
+        break;
+      }
+    }
+  }
+
+  return cleaned;
+}
 
 /**
  * Consulta la elevación topográfica real (DEM / SRTM / Copernicus) para una lista de coordenadas
@@ -233,21 +377,55 @@ export async function generateRealRoadLoop(
 
   // 1. CONSTRUCCIÓN DE WAYPOINTS PARA MTB Y TRAIL (INCURSIÓN EN MONTAÑA CON ESCALADO PROPORCIONAL A LA DISTANCIA)
   const buildMountainWaypoints = (scaleFactor: number, seed: number): [number, number][] => {
-    let baseAngle: number;
     if (isXinzoArea) {
       const sector = XINZO_MOUNTAIN_SECTORS[seed % XINZO_MOUNTAIN_SECTORS.length];
       customRouteTitle = `${sport === 'mtb' ? 'Ruta BTT' : 'Trail'} ${sector.shortName}`;
-      baseAngle = Math.atan2(
-        (sector.targetLat - startLat) / latDeltaPerKm,
-        (sector.targetLng - startLng) / lngDeltaPerKm
+
+      const distToEntryKm = haversineDistanceKm(startLat, startLng, sector.entryLat, sector.entryLng);
+      const stemRoundTripKm = distToEntryKm * 2.45;
+
+      // Si la distancia objetivo permite llegar a la falda del monte y hacer bucle en sus pistas forestales:
+      if (targetDistanceKm >= stemRoundTripKm + 0.8) {
+        const baseReach = Math.max(0.22, (targetDistanceKm - stemRoundTripKm) / 6.2);
+        const reach = baseReach * scaleFactor;
+        const apexLat = sector.entryLat + sector.dirLat * reach;
+        const apexLng = sector.entryLng + sector.dirLng * reach;
+        const spreadFactor = Math.min(2.2, Math.max(0.35, reach));
+
+        const m1: [number, number] = [
+          apexLng + sector.perpLng * spreadFactor,
+          apexLat + sector.perpLat * spreadFactor,
+        ];
+        const m2: [number, number] = [
+          apexLng - sector.perpLng * spreadFactor,
+          apexLat - sector.perpLat * spreadFactor,
+        ];
+
+        return [[startLng, startLat], m1, m2, [startLng, startLat]];
+      }
+
+      // Para distancias manuales muy cortas (< 6.5 km) donde el pie de monte queda demasiado lejos,
+      // escalar directamente desde la ubicación de salida en dirección al sector de monte:
+      const baseAngle = Math.atan2(
+        (sector.entryLat - startLat) / latDeltaPerKm,
+        (sector.entryLng - startLng) / lngDeltaPerKm
       );
-    } else {
-      baseAngle = detectedMountainAngles[seed % Math.min(6, detectedMountainAngles.length)];
-      customRouteTitle = `${sport === 'mtb' ? 'Ruta BTT Incursión en Sierra' : 'Trail de Montaña'}`;
+      const peakKm = Math.max(0.4, targetDistanceKm * 0.24 * scaleFactor);
+      const wpPeak1: [number, number] = [
+        startLng + peakKm * Math.cos(baseAngle + 0.22) * lngDeltaPerKm,
+        startLat + peakKm * Math.sin(baseAngle + 0.22) * latDeltaPerKm,
+      ];
+      const wpPeak2: [number, number] = [
+        startLng + (peakKm * 0.95) * Math.cos(baseAngle - 0.22) * lngDeltaPerKm,
+        startLat + (peakKm * 0.95) * Math.sin(baseAngle - 0.22) * latDeltaPerKm,
+      ];
+
+      return [[startLng, startLat], wpPeak1, wpPeak2, [startLng, startLat]];
     }
 
-    // Alcance proporcional desde el punto de salida hacia el sector de montaña elegido:
-    // se escala libremente para cualquier distancia objetivo (desde 3 km hasta 300 km)
+    const baseAngle = detectedMountainAngles[seed % Math.min(6, detectedMountainAngles.length)];
+    customRouteTitle = `${sport === 'mtb' ? 'Ruta BTT Incursión en Sierra' : 'Trail de Montaña'}`;
+
     const peakKm = Math.max(0.4, targetDistanceKm * 0.24 * scaleFactor);
     const wpPeak1: [number, number] = [
       startLng + peakKm * Math.cos(baseAngle + 0.22) * lngDeltaPerKm,
@@ -324,8 +502,20 @@ export async function generateRealRoadLoop(
       }
 
       if (feat && feat.geometry?.coordinates?.length > 1) {
-        const trackLengthM = parseFloat(feat.properties?.['track-length']) || 0;
-        const filteredAscendM = parseFloat(feat.properties?.['filtered ascend']) || 0;
+        const rawCoords: number[][] = feat.geometry.coordinates;
+        const cleanedCoords = trimDeadEndSalientes(rawCoords, viaPoints);
+        const rawLengthM = parseFloat(feat.properties?.['track-length']) || calcPolylineMeters(rawCoords);
+        const cleanedLengthM =
+          cleanedCoords.length < rawCoords.length
+            ? calcPolylineMeters(cleanedCoords)
+            : rawLengthM;
+        const rawAscendM = parseFloat(feat.properties?.['filtered ascend']) || 0;
+        const filteredAscendM =
+          cleanedCoords.length < rawCoords.length && rawLengthM > 0
+            ? Math.round(rawAscendM * (cleanedLengthM / rawLengthM))
+            : rawAscendM;
+
+        feat.geometry.coordinates = cleanedCoords;
 
         // Analizar el desglose real de superficie a partir de las etiquetas OSM de cada tramo (messages)
         let surfaceBreakdown: string | undefined;
@@ -371,7 +561,7 @@ export async function generateRealRoadLoop(
         }
 
         return {
-          distance: trackLengthM,
+          distance: cleanedLengthM,
           geometry: feat.geometry,
           brouterAscentM: filteredAscendM,
           brouterSurfaceBreakdown: surfaceBreakdown,
@@ -394,7 +584,15 @@ export async function generateRealRoadLoop(
     if (!response.ok) return null;
     const data = await response.json();
     if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
-      return data.routes[0];
+      const route = data.routes[0];
+      if (route.geometry?.coordinates?.length > 1) {
+        const cleanedCoords = trimDeadEndSalientes(route.geometry.coordinates, viaPoints);
+        if (cleanedCoords.length < route.geometry.coordinates.length) {
+          route.geometry.coordinates = cleanedCoords;
+          route.distance = calcPolylineMeters(cleanedCoords);
+        }
+      }
+      return route;
     }
     return null;
   };
@@ -678,7 +876,7 @@ export async function generateRealRoadLoop(
         name,
         sport,
         distanceKm: actualDistanceKm,
-        elevationGainM: Math.max(120, Math.round(totalAscentM)),
+        elevationGainM: Math.max(15, Math.round(totalAscentM)),
         estimatedTimeMin,
         terrainType: terrainDescription,
         coordinates: coords,
