@@ -34,18 +34,18 @@ function cleanBrandAndModel(rawName: string, display: string, makeName?: string)
 /**
  * Extrae todo el equipamiento real guardado en Garmin Connect con su kilometraje exacto
  */
-export async function fetchGarminGear(): Promise<{
+export async function fetchGarminGear(userId?: string): Promise<{
   success: boolean;
   gear: GearItem[];
   message: string;
 }> {
   try {
-    const garmin = await getGarminClient();
+    const garmin = await getGarminClient(userId);
     if (!garmin) {
       return {
         success: false,
         gear: [],
-        message: 'No hay credenciales activas de Garmin Connect.',
+        message: 'No hay credenciales activas de Garmin Connect para este usuario.',
       };
     }
 

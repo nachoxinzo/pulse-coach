@@ -2,13 +2,20 @@ import crypto from 'crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
 
+let ephemeralDevSecret: Uint8Array | null = null;
+
 function getJwtSecret(): Uint8Array {
   const rawSecret = process.env.JWT_SECRET;
   if (!rawSecret) {
     if (process.env.NODE_ENV === 'production') {
       throw new Error('FATAL SECURITY ERROR: Variable de entorno JWT_SECRET obligatoria no configurada en entorno de producción.');
     }
-    return new TextEncoder().encode('pulse-coach-dev-fallback-key-do-not-use-in-production-32b');
+    // En desarrollo local sin JWT_SECRET explícito, generar una clave efímera aleatoria por proceso
+    // para evitar el uso de secretos estáticos predecibles
+    if (!ephemeralDevSecret) {
+      ephemeralDevSecret = new Uint8Array(crypto.randomBytes(32));
+    }
+    return ephemeralDevSecret;
   }
   return new TextEncoder().encode(rawSecret);
 }
@@ -89,6 +96,43 @@ export async function getCurrentUser(): Promise<UserSessionPayload | null> {
     const token = cookieStore.get(COOKIE_NAME)?.value;
     if (!token) return null;
     return await verifySessionToken(token);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Encripta datos confidenciales (ej. tokens OAuth) usando AES-256-GCM
+ */
+export function encryptSecret(plainText: string): string {
+  const secretKey = crypto.createHash('sha256').update(getJwtSecret()).digest(); // 32 bytes
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', secretKey, iv);
+  
+  let encrypted = cipher.update(plainText, 'utf8', 'hex');
+  encrypted += cipher.final('hex');
+  const authTag = cipher.getAuthTag().toString('hex');
+  
+  return `${iv.toString('hex')}:${authTag}:${encrypted}`;
+}
+
+/**
+ * Desencripta datos confidenciales protegidos con AES-256-GCM
+ */
+export function decryptSecret(encryptedPayload: string): string | null {
+  try {
+    const [ivHex, authTagHex, encryptedData] = encryptedPayload.split(':');
+    if (!ivHex || !authTagHex || !encryptedData) return null;
+
+    const secretKey = crypto.createHash('sha256').update(getJwtSecret()).digest();
+    const iv = Buffer.from(ivHex, 'hex');
+    const authTag = Buffer.from(authTagHex, 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', secretKey, iv);
+    decipher.setAuthTag(authTag);
+
+    let decrypted = decipher.update(encryptedData, 'hex', 'utf8');
+    decrypted += decipher.final('utf8');
+    return decrypted;
   } catch {
     return null;
   }

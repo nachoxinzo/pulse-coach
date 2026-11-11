@@ -5,22 +5,43 @@ import { getDb } from './db';
 import { ActivitySession, BiometricMetrics, SportType } from '@/types';
 
 /**
- * Obtiene un cliente autenticado de Garmin Connect
- * ya sea desde variables de entorno (Vercel) o desde la carpeta local tokens/
+ * Obtiene un cliente autenticado de Garmin Connect aislado por usuario.
+ * Prioriza los tokens OAuth cifrados del usuario en la base de datos para evitar contaminación cruzada.
  */
-export async function getGarminClient(): Promise<Garmin | null> {
+export async function getGarminClient(userId?: string): Promise<Garmin | null> {
   try {
-    // 1. Intentar desde variable de entorno (para Vercel en la nube)
+    // 1. Si se proporciona userId, intentar cargar sus tokens personales cifrados
+    if (userId) {
+      try {
+        const { getUserGarminTokens } = await import('./db');
+        const userTokensJson = await getUserGarminTokens(userId);
+        if (userTokensJson) {
+          const parsed = JSON.parse(userTokensJson);
+          if (parsed && (parsed.oauth1 || parsed.oauth2)) {
+            const client = new GarminClient();
+            client.setTokens(parsed);
+            return new Garmin(client);
+          }
+        }
+      } catch (userTokenErr: any) {
+        console.warn(`Aviso cargando tokens para usuario ${userId}:`, userTokenErr.message);
+      }
+
+      // En entornos de producción multi-inquilino, NO permitir que un usuario sin tokens herede los del admin
+      if (process.env.NODE_ENV === 'production') {
+        return null;
+      }
+    }
+
+    // 2. Modo monousuario / Desarrollo local (variables de entorno o tokens locales en tokens/)
     const envTokens = process.env.GARMIN_TOKENS_JSON;
     if (envTokens) {
       try {
         let clean = envTokens.trim();
-        // Quitar posibles comillas simples o dobles envolventes añadidas por Vercel
         if ((clean.startsWith("'") && clean.endsWith("'")) || (clean.startsWith('"') && clean.endsWith('"'))) {
           clean = clean.slice(1, -1).trim();
         }
         
-        // Si viene en base64
         let parsed: any;
         if (!clean.startsWith('{')) {
           try {
@@ -33,7 +54,6 @@ export async function getGarminClient(): Promise<Garmin | null> {
           parsed = JSON.parse(clean);
         }
 
-        // Si parsed tiene { oauth1, oauth2 }
         if (parsed && (parsed.oauth1 || parsed.oauth2)) {
           const client = new GarminClient();
           client.setTokens(parsed);
@@ -44,7 +64,6 @@ export async function getGarminClient(): Promise<Garmin | null> {
       }
     }
 
-    // 2. Intentar desde archivos locales (desarrollo local en máquina del usuario)
     const tokensPath = path.join(process.cwd(), 'tokens');
     if (fs.existsSync(tokensPath)) {
       try {
@@ -145,12 +164,12 @@ export async function syncRealGarminData(userId: string): Promise<{
   activitiesCount: number;
   message: string;
 }> {
-  const garmin = await getGarminClient();
+  const garmin = await getGarminClient(userId);
   if (!garmin) {
     return {
       success: false,
       activitiesCount: 0,
-      message: 'No hay credenciales activas de Garmin Connect configuradas.',
+      message: 'No hay credenciales activas de Garmin Connect configuradas para tu cuenta.',
     };
   }
 

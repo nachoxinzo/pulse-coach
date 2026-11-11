@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
+import { checkRateLimit } from '@/lib/rate-limit';
 import { 
   initDb, 
   getUserBiometrics, 
@@ -59,13 +60,17 @@ export async function GET(request: Request) {
   const lastSyncTime = metrics?.updatedAt ? new Date(metrics.updatedAt).getTime() : 0;
   const isStale = lastSyncTime === 0 || (Date.now() - lastSyncTime > 15 * 60 * 1000);
 
-  if (forceSync || isMock || activities.length === 0 || isStale) {
+  // Solo sincronizar si el usuario lo solicita explícitamente (forceSync) o si tiene sesión Garmin propia y datos obsoletos
+  if (forceSync || (isStale && !isMock)) {
     try {
-      const { syncRealGarminData } = await import('@/lib/garmin-sync');
-      const syncRes = await syncRealGarminData(targetUserId);
-      if (syncRes.success) {
-        activities = await getUserActivities(targetUserId);
-        metrics = await getUserBiometrics(targetUserId);
+      const { getGarminClient, syncRealGarminData } = await import('@/lib/garmin-sync');
+      const hasGarmin = await getGarminClient(targetUserId);
+      if (hasGarmin) {
+        const syncRes = await syncRealGarminData(targetUserId);
+        if (syncRes.success) {
+          activities = await getUserActivities(targetUserId);
+          metrics = await getUserBiometrics(targetUserId);
+        }
       }
     } catch (e) {
       console.warn('Auto-sync Garmin en user/data:', e);
@@ -89,6 +94,15 @@ export async function PUT(request: Request) {
 
   if (!user) {
     return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
+  }
+
+  // Rate limiting: máximo 60 actualizaciones biométricas por minuto por usuario
+  const rateLimit = checkRateLimit(`user-data-put:${user.userId}`, 60, 60 * 1000);
+  if (!rateLimit.success) {
+    return NextResponse.json(
+      { success: false, error: `Demasiadas peticiones. Espera ${rateLimit.resetSeconds} segundos.` },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.resetSeconds) } }
+    );
   }
 
   try {

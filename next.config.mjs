@@ -1,3 +1,6 @@
+const isProd = process.env.NODE_ENV === 'production';
+const cspScriptSrc = isProd ? "script-src 'self' 'unsafe-inline'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -36,7 +39,7 @@ const nextConfig = {
           },
           {
             key: 'Content-Security-Policy',
-            value: "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://api.open-meteo.com https://router.project-osrm.org https://brouter.de; font-src 'self' data:; object-src 'none'; frame-ancestors 'none';",
+            value: `default-src 'self'; ${cspScriptSrc}; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com; connect-src 'self' https://api.open-meteo.com https://router.project-osrm.org https://brouter.de; font-src 'self' data:; object-src 'none'; frame-ancestors 'none';`,
           },
         ],
       },

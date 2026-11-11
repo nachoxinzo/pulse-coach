@@ -35,21 +35,33 @@ function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number)
 function parseRawPointsFromGpx(gpx: string): { latitude: number; longitude: number; elevation: number }[] {
   if (gpx.length > 2 * 1024 * 1024) return [];
   const points: { latitude: number; longitude: number; elevation: number }[] = [];
-  const regex = /<trkpt\s+lat="([^"]+)"\s+lon="([^"]+)">[\s\S]*?<ele>([^<]+)<\/ele>[\s\S]*?<\/trkpt>/g;
+  
+  // Parser estrictamente delimitado por bloque <trkpt> (Anti-ReDoS y sin cross-scanning)
+  const trkptRegex = /<trkpt\b([^>]*)>([\s\S]*?)<\/trkpt>/gi;
   let match;
   let count = 0;
-  while ((match = regex.exec(gpx)) !== null && count < 10000) {
+  
+  while ((match = trkptRegex.exec(gpx)) !== null && count < 10000) {
     count++;
-    const lat = parseFloat(match[1]);
-    const lon = parseFloat(match[2]);
-    const ele = parseFloat(match[3]);
-    if (!isNaN(lat) && !isNaN(lon)) {
-      points.push({
-        latitude: Number(lat.toFixed(6)),
-        longitude: Number(lon.toFixed(6)),
-        elevation: isNaN(ele) ? 620 : Math.round(ele),
-      });
-    }
+    const attrs = match[1];
+    const inner = match[2];
+
+    const latMatch = attrs.match(/lat=["'](-?\d+(?:\.\d+)?)["']/i);
+    const lonMatch = attrs.match(/lon=["'](-?\d+(?:\.\d+)?)["']/i);
+    if (!latMatch || !lonMatch) continue;
+
+    const lat = parseFloat(latMatch[1]);
+    const lon = parseFloat(lonMatch[1]);
+    if (isNaN(lat) || isNaN(lon)) continue;
+
+    const eleMatch = inner.match(/<ele>(-?\d+(?:\.\d+)?)<\/ele>/i);
+    const ele = eleMatch ? parseFloat(eleMatch[1]) : 620;
+
+    points.push({
+      latitude: Number(lat.toFixed(6)),
+      longitude: Number(lon.toFixed(6)),
+      elevation: isNaN(ele) ? 620 : Math.round(ele),
+    });
   }
   return points;
 }
@@ -85,12 +97,12 @@ export async function POST(request: Request) {
 
     const { name, sport, coordinates, elevationProfile, gpxContent, coursePoints: rawCoursePoints } = parsed.data;
 
-    const garmin = await getGarminClient();
+    const garmin = await getGarminClient(user.userId);
     if (!garmin) {
       return NextResponse.json(
         { 
           success: false, 
-          error: 'No hay sesión activa de Garmin Connect en el servidor. Por favor verifica tus credenciales.' 
+          error: 'No hay sesión activa de Garmin Connect vinculada a tu cuenta de usuario. Por favor verifica tus credenciales.' 
         },
         { status: 401 }
       );

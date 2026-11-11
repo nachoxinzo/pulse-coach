@@ -70,20 +70,36 @@ export function checkRateLimit(key: string, limit: number, windowMs: number): Ra
 }
 
 /**
- * Obtiene la dirección IP del cliente desde los encabezados HTTP
+ * Obtiene la dirección IP confiable del cliente desde los encabezados HTTP del proxy
  */
 export function getClientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    return forwarded.split(',')[0].trim();
+  // 1. Vercel edge proxy garantizado (no manipulable por el cliente)
+  const vercelIp = request.headers.get('x-vercel-forwarded-for');
+  if (vercelIp) {
+    return vercelIp.split(',')[0].trim();
   }
-  const realIp = request.headers.get('x-real-ip');
-  if (realIp) {
-    return realIp.trim();
-  }
+
+  // 2. Cloudflare Connecting IP
   const cfConnectingIp = request.headers.get('cf-connecting-ip');
   if (cfConnectingIp) {
     return cfConnectingIp.trim();
   }
+
+  // 3. X-Real-IP establecido por proxies confiables (Nginx/Traefik)
+  const realIp = request.headers.get('x-real-ip');
+  if (realIp) {
+    return realIp.trim();
+  }
+
+  // 4. Fallback a X-Forwarded-For: tomar la última IP agregada por el proxy de entrada
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const ips = forwarded.split(',').map(ip => ip.trim()).filter(Boolean);
+    if (ips.length > 0) {
+      // La última IP es la adjuntada por el proxy inverso más cercano a la infraestructura
+      return ips[ips.length - 1];
+    }
+  }
+
   return '127.0.0.1';
 }

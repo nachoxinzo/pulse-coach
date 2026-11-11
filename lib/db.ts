@@ -14,23 +14,38 @@ export function getDb(): Client {
   return clientInstance;
 }
 
+let initDbPromise: Promise<void> | null = null;
+
 /**
- * Inicializa las tablas de la base de datos de forma segura e idempotente
+ * Inicializa las tablas de la base de datos de forma segura, idempotente y memoizada
  */
 export async function initDb(): Promise<void> {
-  const db = getDb();
+  if (initDbPromise) {
+    return initDbPromise;
+  }
 
-  // 1. Tabla de usuarios
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      email TEXT UNIQUE NOT NULL,
-      password_hash TEXT NOT NULL,
-      name TEXT NOT NULL,
-      primary_device TEXT NOT NULL DEFAULT 'garmin',
-      created_at TEXT NOT NULL
-    )
-  `);
+  initDbPromise = (async () => {
+    const db = getDb();
+
+    // 1. Tabla de usuarios con soporte para tokens de dispositivo cifrados
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT UNIQUE NOT NULL,
+        password_hash TEXT NOT NULL,
+        name TEXT NOT NULL,
+        primary_device TEXT NOT NULL DEFAULT 'garmin',
+        garmin_tokens_encrypted TEXT,
+        created_at TEXT NOT NULL
+      )
+    `);
+
+    // Migración idempotente para esquemas existentes
+    try {
+      await db.execute('ALTER TABLE users ADD COLUMN garmin_tokens_encrypted TEXT');
+    } catch {
+      // Ignorar si la columna ya existe
+    }
 
   // 2. Tabla de métricas biométricas
   await db.execute(`
@@ -118,6 +133,9 @@ export async function initDb(): Promise<void> {
     )
   `);
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_gear_user ON gear (user_id)`);
+  })();
+
+  return initDbPromise;
 }
 
 /**
@@ -439,13 +457,25 @@ export async function getUserGear(userId: string): Promise<GearItem[]> {
 }
 
 /**
- * Guarda o actualiza la lista de equipamiento de un usuario
+ * Guarda o actualiza la lista de equipamiento de un usuario con validación estricta de propiedad (Anti-BOLA)
  */
 export async function saveUserGear(userId: string, items: GearItem[]): Promise<void> {
   const db = getDb();
   await initDb();
 
   for (const item of items) {
+    // 1. Verificación BOLA/IDOR previa: comprobar si el registro ya existe y pertenece a otro usuario
+    const checkOwner = await db.execute({
+      sql: 'SELECT user_id FROM gear WHERE id = ?',
+      args: [item.id],
+    });
+
+    if (checkOwner.rows.length > 0 && String(checkOwner.rows[0].user_id) !== userId) {
+      console.warn(`[SECURITY ALERT] Intento de IDOR/BOLA evitado: usuario ${userId} intentó modificar gear ${item.id} de otro usuario.`);
+      continue;
+    }
+
+    // 2. Inserción con cláusula WHERE en ON CONFLICT para garantizar aislamiento
     await db.execute({
       sql: `
         INSERT INTO gear (
@@ -466,6 +496,7 @@ export async function saveUserGear(userId: string, items: GearItem[]): Promise<v
           status = excluded.status,
           components_json = excluded.components_json,
           updated_at = excluded.updated_at
+        WHERE gear.user_id = excluded.user_id
       `,
       args: [
         item.id,
@@ -488,4 +519,39 @@ export async function saveUserGear(userId: string, items: GearItem[]): Promise<v
     });
   }
 }
+
+/**
+ * Guarda los tokens OAuth de Garmin cifrados para un usuario específico
+ */
+export async function saveUserGarminTokens(userId: string, tokensJson: string): Promise<void> {
+  const db = getDb();
+  await initDb();
+  const { encryptSecret } = await import('./auth');
+  const encrypted = encryptSecret(tokensJson);
+
+  await db.execute({
+    sql: 'UPDATE users SET garmin_tokens_encrypted = ? WHERE id = ?',
+    args: [encrypted, userId],
+  });
+}
+
+/**
+ * Obtiene los tokens OAuth de Garmin descifrados para un usuario específico
+ */
+export async function getUserGarminTokens(userId: string): Promise<string | null> {
+  const db = getDb();
+  await initDb();
+  const res = await db.execute({
+    sql: 'SELECT garmin_tokens_encrypted FROM users WHERE id = ?',
+    args: [userId],
+  });
+
+  if (res.rows.length === 0 || !res.rows[0].garmin_tokens_encrypted) {
+    return null;
+  }
+
+  const { decryptSecret } = await import('./auth');
+  return decryptSecret(String(res.rows[0].garmin_tokens_encrypted));
+}
+
 

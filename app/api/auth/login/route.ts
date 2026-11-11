@@ -39,6 +39,22 @@ export async function POST(request: Request) {
 
     const { email, password } = parsed.data;
     const cleanEmail = email.toLowerCase();
+
+    // Rate limiting a nivel de cuenta para mitigar ataques de fuerza bruta distribuidos
+    const accountRateLimit = checkRateLimit(`login:acct:${cleanEmail}`, 5, 15 * 60 * 1000);
+    if (!accountRateLimit.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Esta cuenta ha superado el número de intentos fallidos permitidos. Espera ${accountRateLimit.resetSeconds} segundos por seguridad.`,
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(accountRateLimit.resetSeconds) },
+        }
+      );
+    }
+
     const db = getDb();
 
     const res = await db.execute({

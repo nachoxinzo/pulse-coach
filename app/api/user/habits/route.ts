@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { initDb, updateUserHabit } from '@/lib/db';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 const HabitUpdateSchema = z.object({
   currentStreakDays: z.number().int().min(0).max(10000).optional(),
@@ -19,6 +20,15 @@ export async function POST(request: Request) {
 
   if (!user) {
     return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
+  }
+
+  // Rate limiting: máximo 60 actualizaciones de hábitos por minuto por usuario
+  const rateLimit = checkRateLimit(`habits-post:${user.userId}`, 60, 60 * 1000);
+  if (!rateLimit.success) {
+    return NextResponse.json(
+      { success: false, error: `Demasiadas peticiones. Espera ${rateLimit.resetSeconds} segundos.` },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.resetSeconds) } }
+    );
   }
 
   try {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
 import { getUserGear, saveUserGear } from '@/lib/db';
 import { fetchGarminGear } from '@/lib/garmin-gear';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 const GearItemSchema = z.object({
   id: z.string().min(1).max(100),
@@ -38,8 +39,8 @@ export async function GET(request: Request) {
 
     const targetUserId = user.userId;
 
-    // Extraer material real desde Garmin Connect
-    const garminResult = await fetchGarminGear();
+    // Extraer material real desde Garmin Connect para el usuario autenticado
+    const garminResult = await fetchGarminGear(targetUserId);
 
     if (garminResult.success && garminResult.gear.length > 0) {
       try {
@@ -88,6 +89,18 @@ export async function POST(request: Request) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
+    }
+
+    // Rate limiting: máximo 30 operaciones de guardado de equipamiento por minuto
+    const rateLimit = checkRateLimit(`gear-save:${user.userId}`, 30, 60 * 1000);
+    if (!rateLimit.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Demasiadas solicitudes. Por favor espera ${rateLimit.resetSeconds} segundos antes de volver a guardar tu equipamiento.`,
+        },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.resetSeconds) } }
+      );
     }
 
     const rawBody = await request.json().catch(() => null);
