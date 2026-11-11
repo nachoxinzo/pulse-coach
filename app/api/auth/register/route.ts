@@ -1,34 +1,52 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { z } from 'zod';
 import { getDb, initDb, seedUserData } from '@/lib/db';
 import { hashPassword, createSessionToken, COOKIE_NAME } from '@/lib/auth';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+
+const RegisterSchema = z.object({
+  email: z.string().trim().email('Dirección de correo electrónico inválida.').max(180),
+  password: z
+    .string()
+    .min(8, 'La contraseña debe contener al menos 8 caracteres.')
+    .max(128, 'La contraseña no puede exceder 128 caracteres.'),
+  name: z.string().trim().max(80).optional(),
+  primaryDevice: z.enum(['garmin', 'coros', 'igpsport', 'strava']).default('garmin'),
+});
 
 export async function POST(request: Request) {
   try {
+    const clientIp = getClientIp(request);
+    const rateLimit = checkRateLimit(`register:${clientIp}`, 5, 60 * 60 * 1000); // 5 registros por hora por IP
+    if (!rateLimit.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Has superado el límite de registros permitidos. Por favor espera ${rateLimit.resetSeconds} segundos.`,
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rateLimit.resetSeconds) },
+        }
+      );
+    }
+
     await initDb();
-    const body = await request.json();
-    const { email, password, name, primaryDevice } = body;
+    const rawBody = await request.json().catch(() => null);
+    const parsed = RegisterSchema.safeParse(rawBody);
 
-    // Validación rigurosa de entradas
-    if (!email || !email.includes('@') || !email.includes('.')) {
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: 'Dirección de correo electrónico inválida.' },
+        { success: false, error: parsed.error.issues[0]?.message || 'Datos de registro inválidos.' },
         { status: 400 }
       );
     }
 
-    if (!password || password.length < 8) {
-      return NextResponse.json(
-        { success: false, error: 'La contraseña debe contener al menos 8 caracteres para garantizar la seguridad.' },
-        { status: 400 }
-      );
-    }
-
-    const cleanEmail = email.trim().toLowerCase();
+    const { email, password, name, primaryDevice } = parsed.data;
+    const cleanEmail = email.toLowerCase();
     const cleanName = (name || cleanEmail.split('@')[0]).trim();
-    const validDevice = ['garmin', 'coros', 'igpsport', 'strava'].includes(primaryDevice)
-      ? primaryDevice
-      : 'garmin';
+    const validDevice = primaryDevice;
 
     const db = getDb();
 

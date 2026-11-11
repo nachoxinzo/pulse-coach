@@ -1,21 +1,44 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getDb, initDb } from '@/lib/db';
 import { verifyPassword, createSessionToken, COOKIE_NAME } from '@/lib/auth';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+
+const LoginSchema = z.object({
+  email: z.string().trim().email('Introduce un correo electrónico válido.').max(180),
+  password: z.string().min(1, 'Introduce tu contraseña.').max(256),
+});
 
 export async function POST(request: Request) {
   try {
-    await initDb();
-    const body = await request.json();
-    const { email, password } = body;
-
-    if (!email || !password) {
+    const clientIp = getClientIp(request);
+    const rateLimit = checkRateLimit(`login:${clientIp}`, 5, 15 * 60 * 1000); // 5 intentos cada 15 min
+    if (!rateLimit.success) {
       return NextResponse.json(
-        { success: false, error: 'Introduce tu correo y contraseña.' },
+        {
+          success: false,
+          error: `Demasiados intentos fallidos. Por seguridad, espera ${rateLimit.resetSeconds} segundos antes de volver a intentar.`,
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(rateLimit.resetSeconds) },
+        }
+      );
+    }
+
+    await initDb();
+    const rawBody = await request.json().catch(() => null);
+    const parsed = LoginSchema.safeParse(rawBody);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: parsed.error.issues[0]?.message || 'Datos de inicio de sesión inválidos.' },
         { status: 400 }
       );
     }
 
-    const cleanEmail = email.trim().toLowerCase();
+    const { email, password } = parsed.data;
+    const cleanEmail = email.toLowerCase();
     const db = getDb();
 
     const res = await db.execute({
@@ -66,7 +89,7 @@ export async function POST(request: Request) {
   } catch (error: any) {
     console.error('Error en inicio de sesión:', error);
     return NextResponse.json(
-      { success: false, error: 'Error al iniciar sesión.' },
+      { success: false, error: 'Error interno al procesar el inicio de sesión.' },
       { status: 500 }
     );
   }

@@ -2,8 +2,17 @@ import crypto from 'crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { cookies } from 'next/headers';
 
-const JWT_SECRET_STRING = process.env.JWT_SECRET || 'pulse-coach-secret-salt-development-key-2026';
-const JWT_SECRET = new TextEncoder().encode(JWT_SECRET_STRING);
+function getJwtSecret(): Uint8Array {
+  const rawSecret = process.env.JWT_SECRET;
+  if (!rawSecret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('FATAL SECURITY ERROR: Variable de entorno JWT_SECRET obligatoria no configurada en entorno de producción.');
+    }
+    return new TextEncoder().encode('pulse-coach-dev-fallback-key-do-not-use-in-production-32b');
+  }
+  return new TextEncoder().encode(rawSecret);
+}
+
 const COOKIE_NAME = 'pulse_session';
 
 export interface UserSessionPayload {
@@ -45,11 +54,12 @@ export function verifyPassword(password: string, storedHash: string): boolean {
  * Emite un JWT seguro firmado para la sesión de usuario
  */
 export async function createSessionToken(payload: UserSessionPayload): Promise<string> {
+  const secret = getJwtSecret();
   return await new SignJWT({ ...payload })
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime('14d')
-    .sign(JWT_SECRET);
+    .sign(secret);
 }
 
 /**
@@ -57,7 +67,8 @@ export async function createSessionToken(payload: UserSessionPayload): Promise<s
  */
 export async function verifySessionToken(token: string): Promise<UserSessionPayload | null> {
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
+    const secret = getJwtSecret();
+    const { payload } = await jwtVerify(token, secret);
     return {
       userId: payload.userId as string,
       email: payload.email as string,

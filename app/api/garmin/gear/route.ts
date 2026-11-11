@@ -1,33 +1,51 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { getCurrentUser } from '@/lib/auth';
-import { getDb, getUserGear, saveUserGear } from '@/lib/db';
+import { getUserGear, saveUserGear } from '@/lib/db';
 import { fetchGarminGear } from '@/lib/garmin-gear';
-import { GearItem } from '@/types';
+
+const GearItemSchema = z.object({
+  id: z.string().min(1).max(100),
+  garminUuid: z.string().max(100).optional(),
+  name: z.string().trim().min(1).max(120),
+  brand: z.string().trim().max(80).default(''),
+  model: z.string().trim().max(80).default(''),
+  type: z.enum(['shoes', 'bike']),
+  sportType: z.enum(['running', 'trail', 'walking', 'cycling', 'mtb', 'swimming', 'strength_mobility', 'cardio']),
+  currentKm: z.number().min(0).max(100000),
+  maxKm: z.number().int().min(1).max(200000),
+  purchaseDate: z.string().max(40),
+  isDefault: z.boolean().default(false),
+  isRetired: z.boolean().default(false),
+  status: z.enum(['new', 'good', 'warning', 'danger', 'retired']).default('good'),
+  components: z.record(z.string(), z.any()).optional(),
+});
+
+const SaveGearPayloadSchema = z.object({
+  gear: z.array(GearItemSchema).max(50),
+});
 
 export async function GET(request: Request) {
   try {
     const user = await getCurrentUser();
-    let targetUserId = user?.userId;
-
-    if (!targetUserId) {
-      const db = getDb();
-      const existing = await db.execute('SELECT id FROM users ORDER BY created_at ASC LIMIT 1');
-      if (existing.rows.length > 0) {
-        targetUserId = String(existing.rows[0].id);
-      }
+    if (!user) {
+      return NextResponse.json({
+        success: false,
+        gear: [],
+        message: 'Inicia sesión para consultar y sincronizar tu equipamiento.',
+      }, { status: 401 });
     }
+
+    const targetUserId = user.userId;
 
     // Extraer material real desde Garmin Connect
     const garminResult = await fetchGarminGear();
 
     if (garminResult.success && garminResult.gear.length > 0) {
-      // Si tenemos usuario, persistir en base de datos Turso SQLite
-      if (targetUserId) {
-        try {
-          await saveUserGear(targetUserId, garminResult.gear);
-        } catch (dbErr) {
-          console.warn('Aviso guardando gear en Turso:', dbErr);
-        }
+      try {
+        await saveUserGear(targetUserId, garminResult.gear);
+      } catch (dbErr) {
+        console.warn('Aviso guardando gear en base de datos:', dbErr);
       }
 
       return NextResponse.json({
@@ -39,16 +57,14 @@ export async function GET(request: Request) {
     }
 
     // Si falló Garmin Connect o no devolvió datos, intentar recuperar lo guardado en BD
-    if (targetUserId) {
-      const dbGear = await getUserGear(targetUserId);
-      if (dbGear.length > 0) {
-        return NextResponse.json({
-          success: true,
-          source: 'database',
-          gear: dbGear,
-          message: 'Equipamiento cargado desde la base de datos.',
-        });
-      }
+    const dbGear = await getUserGear(targetUserId);
+    if (dbGear.length > 0) {
+      return NextResponse.json({
+        success: true,
+        source: 'database',
+        gear: dbGear,
+        message: 'Equipamiento cargado desde la base de datos.',
+      });
     }
 
     return NextResponse.json({
@@ -62,45 +78,40 @@ export async function GET(request: Request) {
     return NextResponse.json({
       success: false,
       gear: [],
-      error: error.message || 'Error al procesar el equipamiento de Garmin.',
+      error: 'Error interno al procesar el equipamiento de Garmin.',
     }, { status: 500 });
   }
 }
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const { gear } = body as { gear: GearItem[] };
-
-    if (!gear || !Array.isArray(gear)) {
-      return NextResponse.json({ success: false, error: 'Lista de equipamiento inválida' }, { status: 400 });
-    }
-
     const user = await getCurrentUser();
-    let targetUserId = user?.userId;
-
-    if (!targetUserId) {
-      const db = getDb();
-      const existing = await db.execute('SELECT id FROM users ORDER BY created_at ASC LIMIT 1');
-      if (existing.rows.length > 0) {
-        targetUserId = String(existing.rows[0].id);
-      }
+    if (!user) {
+      return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
     }
 
-    if (targetUserId) {
-      await saveUserGear(targetUserId, gear);
+    const rawBody = await request.json().catch(() => null);
+    const parsed = SaveGearPayloadSchema.safeParse(rawBody);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: 'Lista de equipamiento inválida.', details: parsed.error.issues },
+        { status: 400 }
+      );
     }
+
+    await saveUserGear(user.userId, parsed.data.gear as any);
 
     return NextResponse.json({
       success: true,
       message: 'Equipamiento guardado correctamente.',
-      count: gear.length,
+      count: parsed.data.gear.length,
     });
   } catch (error: any) {
     console.error('Error guardando equipamiento en API:', error);
     return NextResponse.json({
       success: false,
-      error: error.message || 'Error al guardar equipamiento.',
+      error: 'Error interno al guardar el equipamiento.',
     }, { status: 500 });
   }
 }

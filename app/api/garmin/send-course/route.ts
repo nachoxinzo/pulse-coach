@@ -1,7 +1,24 @@
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { getCurrentUser } from '@/lib/auth';
 import { getGarminClient } from '@/lib/garmin-sync';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
+
+const SendCourseSchema = z.object({
+  name: z.string().trim().min(1, 'El nombre de la ruta es obligatorio.').max(80),
+  sport: z.string().max(40).optional(),
+  coordinates: z.array(z.tuple([z.number(), z.number()])).max(10000).optional(),
+  elevationProfile: z.array(z.object({
+    distanceKm: z.number().optional(),
+    elevationM: z.number().optional(),
+  })).max(10000).optional(),
+  gpxContent: z.string().max(2 * 1024 * 1024, 'El archivo GPX no puede superar 2MB.').optional(),
+  coursePoints: z.array(z.any()).max(500).optional(),
+}).refine(data => data.coordinates || data.gpxContent, {
+  message: 'Se requieren coordenadas georreferenciadas o archivo GPX.',
+});
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000; // Radio de la Tierra en metros
@@ -16,37 +33,64 @@ function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number)
 }
 
 function parseRawPointsFromGpx(gpx: string): { latitude: number; longitude: number; elevation: number }[] {
+  if (gpx.length > 2 * 1024 * 1024) return [];
   const points: { latitude: number; longitude: number; elevation: number }[] = [];
   const regex = /<trkpt\s+lat="([^"]+)"\s+lon="([^"]+)">[\s\S]*?<ele>([^<]+)<\/ele>[\s\S]*?<\/trkpt>/g;
   let match;
-  while ((match = regex.exec(gpx)) !== null) {
-    points.push({
-      latitude: Number(parseFloat(match[1]).toFixed(6)),
-      longitude: Number(parseFloat(match[2]).toFixed(6)),
-      elevation: Math.round(parseFloat(match[3])),
-    });
+  let count = 0;
+  while ((match = regex.exec(gpx)) !== null && count < 10000) {
+    count++;
+    const lat = parseFloat(match[1]);
+    const lon = parseFloat(match[2]);
+    const ele = parseFloat(match[3]);
+    if (!isNaN(lat) && !isNaN(lon)) {
+      points.push({
+        latitude: Number(lat.toFixed(6)),
+        longitude: Number(lon.toFixed(6)),
+        elevation: isNaN(ele) ? 620 : Math.round(ele),
+      });
+    }
   }
   return points;
 }
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const { name, sport, coordinates, elevationProfile, gpxContent, coursePoints: rawCoursePoints } = body;
-
-    if (!name || (!coordinates && !gpxContent)) {
+    const user = await getCurrentUser();
+    if (!user) {
       return NextResponse.json(
-        { success: false, error: 'Datos de ruta incompletos (se requieren coordenadas o archivo GPX).' },
+        { success: false, error: 'Acceso no autorizado. Inicia sesión para transferir trayectos a Garmin.' },
+        { status: 401 }
+      );
+    }
+
+    // Rate limit: 5 envíos de cursos cada 10 minutos por usuario
+    const rateLimit = checkRateLimit(`send-course:${user.userId}`, 5, 10 * 60 * 1000);
+    if (!rateLimit.success) {
+      return NextResponse.json(
+        { success: false, error: `Límite de envíos excedido. Espera ${rateLimit.resetSeconds} segundos antes de enviar otro trayecto.` },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.resetSeconds) } }
+      );
+    }
+
+    const rawBody = await request.json().catch(() => null);
+    const parsed = SendCourseSchema.safeParse(rawBody);
+
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: parsed.error.issues[0]?.message || 'Datos de ruta incompletos o inválidos.' },
         { status: 400 }
       );
     }
+
+    const { name, sport, coordinates, elevationProfile, gpxContent, coursePoints: rawCoursePoints } = parsed.data;
 
     const garmin = await getGarminClient();
     if (!garmin) {
       return NextResponse.json(
         { 
           success: false, 
-          error: 'No hay sesión activa de Garmin Connect. Por favor verifica tus credenciales.' 
+          error: 'No hay sesión activa de Garmin Connect en el servidor. Por favor verifica tus credenciales.' 
         },
         { status: 401 }
       );
@@ -193,7 +237,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { 
         success: false, 
-        error: error.message || 'Error al conectar con la API de Garmin Connect.' 
+        error: 'Ocurrió un error al procesar o enviar el trayecto a Garmin Connect.' 
       },
       { status: 500 }
     );

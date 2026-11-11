@@ -1,25 +1,31 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { syncRealGarminData } from '@/lib/garmin-sync';
-import { getDb, getUserActivities, getUserBiometrics } from '@/lib/db';
+import { getUserActivities, getUserBiometrics } from '@/lib/db';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
-    let targetUserId = user?.userId;
+    if (!user) {
+      return NextResponse.json({
+        success: false,
+        error: 'Por favor, regístrate o inicia sesión antes de sincronizar tus actividades con Garmin Connect.',
+      }, { status: 401 });
+    }
 
-    // Si el usuario no ha iniciado sesión, buscamos el usuario principal o creamos una sesión por defecto
-    if (!targetUserId) {
-      const db = getDb();
-      const existing = await db.execute('SELECT id FROM users ORDER BY created_at ASC LIMIT 1');
-      if (existing.rows.length > 0) {
-        targetUserId = String(existing.rows[0].id);
-      } else {
-        return NextResponse.json({
-          success: false,
-          error: 'Por favor, regístrate o inicia sesión en «Entrar / Registro» antes de sincronizar tus actividades.',
-        }, { status: 401 });
-      }
+    const targetUserId = user.userId;
+
+    // Rate limiting: máximo 1 sincronización manual cada 2 minutos por usuario
+    const rateLimit = checkRateLimit(`garmin-sync:${targetUserId}`, 1, 2 * 60 * 1000);
+    if (!rateLimit.success) {
+      return NextResponse.json({
+        success: false,
+        error: `Has sincronizado recientemente. Por favor espera ${rateLimit.resetSeconds} segundos antes de volver a sincronizar.`,
+      }, {
+        status: 429,
+        headers: { 'Retry-After': String(rateLimit.resetSeconds) },
+      });
     }
 
     const syncRes = await syncRealGarminData(targetUserId);
@@ -44,7 +50,7 @@ export async function POST(request: Request) {
     console.error('Error sincronizando con Garmin:', error);
     return NextResponse.json({
       success: false,
-      error: error.message || 'Error al conectar con Garmin Connect.',
+      error: 'Error interno al conectar con Garmin Connect. Inténtalo de nuevo más tarde.',
     }, { status: 500 });
   }
 }
