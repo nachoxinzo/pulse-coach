@@ -75,6 +75,23 @@ export function generateDailyPlans(
             { name: 'Enfriamiento', durationMin: 8, intensity: 'Z1 Calentamiento', instruction: 'Vuelta a la calma para bajar pulsaciones.' },
           ],
         });
+      } else {
+        plans.push({
+          id: 'plan-run-strides',
+          sport: 'running',
+          title: 'Rodaje Rápido + Progresivos Técnicos',
+          category: 'primary',
+          intensityLevel: 'Alta',
+          estimatedDurationMin: availableTimeMin,
+          suggestedRouteDistanceKm: Math.round((availableTimeMin / 5.0) * 10) / 10,
+          targetZoneDescription: 'Zona 2 con aceleraciones en Zona 4',
+          rationale: 'Con poco tiempo disponible y alta predisposición, priorizamos eficiencia neuromuscular con progresiones cortas.',
+          steps: [
+            { name: 'Calentamiento ágil', durationMin: Math.max(5, Math.floor(availableTimeMin * 0.4)), intensity: 'Z2 Aeróbico Base', instruction: 'Trote fluido elevando frecuencia progresivamente.' },
+            { name: 'Rectas progresivas 4x20s', durationMin: Math.max(5, availableTimeMin - Math.floor(availableTimeMin * 0.4) - 3), intensity: 'Z4 Umbral', instruction: 'Aceleraciones controladas cuidando la técnica de zancada.' },
+            { name: 'Soltura final', durationMin: 3, intensity: 'Z1 Calentamiento', instruction: 'Caminar o trotar suave para recuperar.' },
+          ],
+        });
       }
     } else if (selectedSport === 'mtb') {
       plans.push({

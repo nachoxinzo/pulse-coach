@@ -92,7 +92,7 @@ export function RacePredictor({ vo2Max = 52, activities = [] }: RacePredictorPro
             Predictor de Competición & Ritmos de Carrera
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Modelado según consumo de oxígeno, fatiga exponencial por volumen semanal ({calculation.weeklyRunningKm} km) y telemetría real.
+            Modelado según consumo de oxígeno, fatiga exponencial por volumen semanal ({Number(calculation.weeklyRunningKm).toFixed(1)} km) y telemetría real.
           </p>
         </div>
 
@@ -272,7 +272,7 @@ export function RacePredictor({ vo2Max = 52, activities = [] }: RacePredictorPro
               {formatSecondsToTime(current.riegelTimeSec)} ({formatPace(current.riegelTimeSec / current.targetDistanceKm)})
             </span>
             <p className="text-[10px] text-slate-500">
-              Ajustado según tus {calculation.weeklyRunningKm} km semanales reales de carrera para evitar fatiga prematura.
+              Ajustado según tus {Number(calculation.weeklyRunningKm).toFixed(1)} km semanales reales de carrera para evitar fatiga prematura.
             </p>
           </div>
         </div>

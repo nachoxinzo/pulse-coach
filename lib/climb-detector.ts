@@ -41,6 +41,31 @@ export interface DetectedClimb {
   sectors: GradientSector[];
   startCoord?: [number, number]; // [lat, lng]
   summitCoord?: [number, number];
+  climbCoordinates?: [number, number][];
+}
+
+function haversineKmLocal(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function findCoordIndexByDistanceKm(cumKm: number[], targetKm: number): number {
+  let lo = 0;
+  let hi = cumKm.length - 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (cumKm[mid] < targetKm) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 
 export interface ElevationPoint {
@@ -249,20 +274,36 @@ export function extractClimbsFromProfile(
                 };
               });
 
-              // Coordenadas geográficas si están disponibles
+              // Coordenadas geográficas exactas mediante búsqueda por distancia acumulada Haversine
               let startCoord: [number, number] | undefined = undefined;
               let summitCoord: [number, number] | undefined = undefined;
+              let climbCoordinates: [number, number][] | undefined = undefined;
 
               if (coordinates && coordinates.length > 0) {
-                const totalDistKm = profile[profile.length - 1].distanceKm;
-                const startRatio = Math.min(1, Math.max(0, startPt.distanceKm / totalDistKm));
-                const endRatio = Math.min(1, Math.max(0, summitPt.distanceKm / totalDistKm));
+                const cumKm: number[] = [0];
+                for (let c = 1; c < coordinates.length; c++) {
+                  cumKm[c] =
+                    cumKm[c - 1] +
+                    haversineKmLocal(
+                      coordinates[c - 1][0],
+                      coordinates[c - 1][1],
+                      coordinates[c][0],
+                      coordinates[c][1]
+                    );
+                }
+                const totalCoordKm = cumKm[cumKm.length - 1] || 1;
+                const totalProfileKm = profile[profile.length - 1].distanceKm || totalCoordKm;
+                const scaleFactor = totalProfileKm > 0 ? totalCoordKm / totalProfileKm : 1;
 
-                const startCoordIdx = Math.min(coordinates.length - 1, Math.floor(startRatio * (coordinates.length - 1)));
-                const endCoordIdx = Math.min(coordinates.length - 1, Math.floor(endRatio * (coordinates.length - 1)));
+                const startCoordIdx = findCoordIndexByDistanceKm(cumKm, startPt.distanceKm * scaleFactor);
+                const endCoordIdx = Math.max(
+                  startCoordIdx,
+                  findCoordIndexByDistanceKm(cumKm, summitPt.distanceKm * scaleFactor)
+                );
 
                 startCoord = coordinates[startCoordIdx];
                 summitCoord = coordinates[endCoordIdx];
+                climbCoordinates = coordinates.slice(startCoordIdx, endCoordIdx + 1);
               }
 
               const order = climbs.length + 1;
@@ -286,6 +327,7 @@ export function extractClimbsFromProfile(
                 sectors,
                 startCoord,
                 summitCoord,
+                climbCoordinates,
               });
             }
           }

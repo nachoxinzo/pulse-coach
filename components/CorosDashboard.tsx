@@ -5,8 +5,10 @@ import {
   BiometricMetrics, 
   ActivitySession, 
   NonZeroHabit, 
+  PopularEvent,
   SportType 
 } from '@/types';
+import { calculateReadinessVerdict, generateDailyPlans } from '@/lib/coach-engine';
 import { 
   Activity, 
   Zap, 
@@ -16,23 +18,19 @@ import {
   BatteryCharging, 
   TrendingUp, 
   Award, 
-  ShieldCheck, 
   ArrowRight, 
   Clock, 
-  Compass, 
   CheckCircle2, 
   Bike, 
-  Mountain, 
-  Footprints, 
   Gauge, 
-  Calendar,
   Sparkles,
   Watch,
   Upload,
   Radio,
   RefreshCw,
   X,
-  Utensils
+  Utensils,
+  Target,
 } from 'lucide-react';
 import { getSportVisual } from './ActivityFeed';
 import { PerformanceChart } from './PerformanceChart';
@@ -43,15 +41,18 @@ import { GearTracker } from './GearTracker';
 import { RacePredictor } from './RacePredictor';
 import { ClubLeaderboard } from './ClubLeaderboard';
 import { UserSessionPayload } from '@/lib/auth';
+import { Button } from '@/components/ui/button';
 
 interface CorosDashboardProps {
   metrics: BiometricMetrics;
   activities: ActivitySession[];
   habit: NonZeroHabit;
   onNavigateTab: (tab: 'coach' | 'biometrics' | 'routes' | 'events' | 'activities') => void;
+  onNavigateRoutes?: (mode: 'loop' | 'database' | 'heatmap', sport?: SportType, distanceKm?: number) => void;
   onOpenSync?: (tab?: 'garmin' | 'coros' | 'igpsport' | 'strava') => void;
   onRefreshData?: () => Promise<void>;
   onOpenNutrition?: () => void;
+  activeTargetEvent?: PopularEvent | null;
   currentUser?: UserSessionPayload | null;
 }
 
@@ -60,9 +61,11 @@ export function CorosDashboard({
   activities,
   habit,
   onNavigateTab,
+  onNavigateRoutes,
   onOpenSync,
   onRefreshData,
   onOpenNutrition,
+  activeTargetEvent,
   currentUser,
 }: CorosDashboardProps) {
   const [isSyncingGarmin, setIsSyncingGarmin] = useState(false);
@@ -95,16 +98,17 @@ export function CorosDashboard({
   const latestVisual = latestActivity ? getSportVisual(latestActivity.sport, latestActivity.title) : null;
   const LatestSportIcon = latestVisual?.icon || Activity;
 
-  // Cálculos estilo COROS EvoLab
-  const baseFitness = Math.round(metrics.chronicLoad / 8); // Aptitud base a largo plazo
-  const loadImpact = Math.round(metrics.acuteLoad / 8.5); // Fatiga a corto plazo
+  // Cálculos dinámicos estilo COROS EvoLab + Prescripción real del Coach
+  const baseFitness = Math.round(metrics.chronicLoad / 8);
+  const loadImpact = Math.round(metrics.acuteLoad / 8.5);
   const readiness = metrics.trainingReadiness || 78;
+  const readinessVerdict = calculateReadinessVerdict(metrics);
+  const recommendedPlan = generateDailyPlans(metrics, 45, 'all')[0];
 
-  // Estado EvoLab
   const getTrainingStatus = () => {
-    if (metrics.acwr > 1.35) return { label: 'Sobrecarga / Exceso', color: 'text-rose-400', bg: 'bg-rose-500/10 border-rose-500/30' };
-    if (metrics.acwr < 0.8) return { label: 'Recuperación Activa', color: 'text-amber-400', bg: 'bg-amber-500/10 border-amber-500/30' };
-    return { label: 'Optimizado / Productivo', color: 'text-emerald-400', bg: 'bg-emerald-500/10 border-emerald-500/30' };
+    if (metrics.acwr > 1.35) return { label: 'Sobrecarga / Exceso', color: 'text-destructive', bg: 'bg-destructive/10 border-destructive/25' };
+    if (metrics.acwr < 0.8) return { label: 'Recuperación Activa', color: 'text-amber-700 dark:text-amber-300', bg: 'bg-amber-500/15 border-amber-500/25' };
+    return { label: 'Optimizado / Productivo', color: 'text-primary', bg: 'bg-secondary border-primary/25' };
   };
 
   const status = getTrainingStatus();
@@ -113,161 +117,157 @@ export function CorosDashboard({
     <div className="space-y-6">
       
       {/* ============================================================== */}
-      {/* 1. HERO BANNER: ESTILO COROS EVOLAB & LOGO PULSE COACH */}
+      {/* 1. HERO BANNER: MORNING READINESS OUTDOOR ESTILO ALLTRAILS */}
       {/* ============================================================== */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 border border-slate-800 text-white p-6 sm:p-8 shadow-2xl">
-        {/* Glow de fondo cian/esmeralda como el logo */}
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-cyan-500/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-emerald-500/15 rounded-full blur-3xl pointer-events-none" />
+      <div className="relative overflow-hidden rounded-3xl bg-card border border-border/60 text-foreground p-5 sm:p-8 shadow-sm">
+        <div className="absolute -top-24 -right-24 w-80 h-80 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           
           {/* Logo + Título + Status */}
           <div className="flex items-start sm:items-center gap-4 sm:gap-5">
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-slate-900/90 border border-cyan-500/30 p-2 shrink-0 shadow-[0_0_25px_rgba(6,182,212,0.25)] flex items-center justify-center">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-secondary border border-primary/20 p-2.5 shrink-0 flex items-center justify-center">
               <img 
                 src="/logo.png" 
                 alt="Pulse Coach Logo" 
-                className="w-full h-full object-contain filter drop-shadow-[0_0_8px_rgba(6,182,212,0.6)]" 
+                className="w-full h-full object-contain" 
               />
             </div>
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[10px] uppercase font-black tracking-widest px-2.5 py-0.5 rounded-full bg-gradient-to-r from-cyan-500/20 to-emerald-500/20 text-cyan-300 border border-cyan-500/30">
+                <span className="text-[11px] uppercase font-semibold tracking-wider px-2.5 py-0.5 rounded-full bg-secondary text-primary border border-primary/20">
                   EvoLab Hub
                 </span>
-                <span className={`text-[10px] uppercase font-bold px-2.5 py-0.5 rounded-full border ${status.bg} ${status.color}`}>
+                <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${status.bg} ${status.color}`}>
                   {status.label}
                 </span>
+                {activeTargetEvent && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateTab('events')}
+                    className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center gap-1 hover:bg-amber-500/25 transition-colors"
+                  >
+                    <Target className="w-3 h-3" />
+                    <span>Reto: {activeTargetEvent.name} ({activeTargetEvent.day} {activeTargetEvent.month})</span>
+                  </button>
+                )}
               </div>
-              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white flex items-center gap-2">
-                <span>Dashboard de Rendimiento</span>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                Resumen de Hoy
               </h1>
-              <p className="text-xs sm:text-sm text-slate-400 font-medium max-w-xl">
-                Centro de mando fisiológico. Análisis de carga semanal, fatiga acumulada y predisposición diaria al esfuerzo.
+              <p className="text-xs sm:text-sm text-muted-foreground max-w-xl">
+                Análisis fisiológico de carga semanal, fatiga acumulada y predisposición diaria al esfuerzo.
               </p>
             </div>
           </div>
 
           {/* Dial de Disposición / Training Readiness Ring */}
-          <div className="flex items-center gap-4 p-4 rounded-xl bg-slate-900/80 border border-slate-800 self-start lg:self-auto shrink-0 shadow-inner">
+          <div className="flex items-center gap-4 p-4 rounded-2xl bg-muted/50 border border-border/60 self-start lg:self-auto shrink-0">
             <div className="relative w-16 h-16 flex items-center justify-center">
               <svg className="w-full h-full -rotate-90" viewBox="0 0 36 36">
                 <path
-                  className="text-slate-800"
+                  className="text-border"
                   strokeWidth="3.5"
                   stroke="currentColor"
                   fill="none"
                   d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                 />
                 <path
-                  className="text-cyan-400"
                   strokeDasharray={`${readiness}, 100`}
                   strokeLinecap="round"
                   strokeWidth="3.5"
-                  stroke="url(#corosGrad)"
+                  stroke="url(#alltrailsReadinessGrad)"
                   fill="none"
                   d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
                 />
                 <defs>
-                  <linearGradient id="corosGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#00E5FF" />
-                    <stop offset="100%" stopColor="#10B981" />
+                  <linearGradient id="alltrailsReadinessGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#1F4E35" />
+                    <stop offset="100%" stopColor="#52B788" />
                   </linearGradient>
                 </defs>
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-base font-black text-white tabular-nums leading-none">{readiness}%</span>
+                <span className="text-base font-bold text-foreground tabular-nums leading-none">{readiness}%</span>
               </div>
             </div>
             <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">Predisposición</span>
-              <span className="text-sm font-bold text-cyan-300 block">
-                {readiness >= 75 ? 'Excelente para entrenar' : readiness >= 50 ? 'Moderado · Mantener Z2' : 'Descanso recomendado'}
+              <span className="text-[11px] font-semibold text-muted-foreground block">Predisposición</span>
+              <span className="text-sm font-bold text-primary block">
+                {readiness >= 75 ? 'Excelente para entrenar' : readiness >= 50 ? 'Moderado · Zona 2' : 'Descanso recomendado'}
               </span>
-              <span className="text-[11px] text-slate-500">Basado en HRV, VFC y Sueño</span>
+              <span className="text-xs text-muted-foreground">HRV {metrics.hrvValueMs}ms · Sueño {metrics.sleepHours}h</span>
             </div>
           </div>
 
         </div>
 
-        {/* Barra Rápida de Sincronización Multi-dispositivo */}
-        <div className="relative z-10 mt-6 pt-4 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs text-slate-300 font-semibold">
-            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
-            <span>Sincronizar Dispositivo o Actividades:</span>
+        {/* Barra Rápida de Sincronización */}
+        <div className="relative z-10 mt-6 pt-4 border-t border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground font-semibold">
+            <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+            <span>Dispositivos &amp; Nutrición:</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Botón COROS */}
-            <button
-              onClick={() => onOpenSync && onOpenSync('coros')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/40 text-xs font-bold transition-all active:scale-[0.98] touch-target shadow-2xs"
-              title="Sincronizar reloj COROS Pace, Apex o Vertix"
-            >
-              <Watch className="w-4 h-4 text-cyan-400 stroke-[2]" />
-              <span>Sincronizar COROS</span>
-            </button>
-
-            {/* Botón iGPSPORT */}
-            <button
-              onClick={() => onOpenSync && onOpenSync('igpsport')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-orange-500/15 hover:bg-orange-500/25 text-orange-300 border border-orange-500/40 text-xs font-bold transition-all active:scale-[0.98] touch-target shadow-2xs"
-              title="Sincronizar ciclocomputador iGPSPORT (BSC / iGS)"
-            >
-              <Bike className="w-4 h-4 text-orange-400 stroke-[2]" />
-              <span>Sincronizar iGPSPORT</span>
-            </button>
-
-            {/* Botón Sincronización Rápida Garmin Connect */}
-            <button
+            <Button
               onClick={handleQuickGarminSync}
               disabled={isSyncingGarmin}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/50 text-xs font-bold transition-all active:scale-[0.98] touch-target shadow-2xs disabled:opacity-60"
-              title="Sincronizar directamente con Garmin Connect para descargar tus últimas actividades reales"
+              size="pill"
+              className="text-xs"
             >
               {isSyncingGarmin ? (
-                <RefreshCw className="w-4 h-4 text-sky-400 animate-spin" />
+                <RefreshCw className="w-4 h-4 animate-spin" />
               ) : (
-                <Radio className="w-4 h-4 text-sky-400 stroke-[2]" />
+                <Radio className="w-4 h-4" />
               )}
               <span>{isSyncingGarmin ? 'Sincronizando...' : 'Sincronizar Garmin'}</span>
-            </button>
+            </Button>
 
-            {/* Botón Calculadora de Nutrición & Avituallamiento */}
+            <Button
+              variant="secondary"
+              size="pill"
+              onClick={() => onOpenSync && onOpenSync('coros')}
+              className="text-xs"
+            >
+              <Watch className="w-4 h-4" />
+              <span>COROS / iGPSPORT</span>
+            </Button>
+
             {onOpenNutrition && (
-              <button
+              <Button
+                variant="outline"
+                size="pill"
                 onClick={onOpenNutrition}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-bold transition-all active:scale-[0.98] touch-target shadow-2xs"
-                title="Planificar nutrición deportiva con comida real (bocaditos de guayaba, sándwich) e hidratación para tu peso de 99 kg"
+                className="text-xs"
               >
-                <Utensils className="w-4 h-4 text-emerald-400 stroke-[2]" />
-                <span>Nutrición & Avituallamiento</span>
-              </button>
+                <Utensils className="w-4 h-4 text-amber-600" />
+                <span>Nutrición</span>
+              </Button>
             )}
 
-            {/* Botón Subir Archivo Manual */}
-            <button
+            <Button
+              variant="outline"
+              size="pill"
               onClick={() => onOpenSync && onOpenSync('coros')}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800/80 hover:bg-slate-700/80 text-slate-200 border border-slate-700 text-xs font-semibold transition-all active:scale-[0.98] touch-target"
-              title="Subir archivo de actividad .FIT o .GPX"
+              className="text-xs"
             >
-              <Upload className="w-3.5 h-3.5 text-slate-400" />
-              <span>Subir .FIT / .GPX</span>
-            </button>
+              <Upload className="w-4 h-4" />
+              <span>Importar GPX</span>
+            </Button>
           </div>
         </div>
 
         {/* Feedback visual de sincronización Garmin */}
         {syncFeedback && (
-          <div className="relative z-10 mt-3 p-3 rounded-xl bg-sky-950/80 border border-sky-500/40 text-xs text-sky-200 flex items-center justify-between shadow-xs animate-in fade-in">
+          <div className="relative z-10 mt-3 p-3 rounded-xl bg-secondary border border-primary/25 text-xs text-foreground flex items-center justify-between shadow-2xs">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-sky-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-primary shrink-0" />
               <span className="font-medium">{syncFeedback}</span>
             </div>
             <button 
               onClick={() => setSyncFeedback(null)} 
-              className="text-sky-400 hover:text-white p-1 rounded-md transition-colors"
+              className="text-muted-foreground hover:text-foreground p-1 rounded-md transition-colors"
               aria-label="Cerrar aviso"
             >
               <X className="w-3.5 h-3.5" />
@@ -369,14 +369,14 @@ export function CorosDashboard({
         <div className="lg:col-span-2 space-y-4 sm:space-y-6">
           
           {/* Tarjeta de Última Sesión Real */}
-          <div className="bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-6 shadow-[0_1px_3px_0_rgba(15,23,42,0.03)] space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          <div className="bg-card rounded-2xl border border-border/60 p-4 sm:p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between border-b border-border/60 pb-3">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Último Entrenamiento Registrado</span>
+                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Último Entrenamiento Registrado</span>
               </div>
               <button
                 onClick={() => onNavigateTab('activities')}
-                className="text-xs font-bold text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 flex items-center gap-1 transition-colors"
+                className="text-xs font-semibold text-primary hover:underline flex items-center gap-1 transition-colors"
               >
                 <span>Ver Historial ({activities.length})</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -384,106 +384,128 @@ export function CorosDashboard({
             </div>
 
             {latestActivity ? (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 sm:p-4 rounded-xl bg-slate-50/70 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 sm:p-4 rounded-xl bg-muted/40 border border-border/60">
                 <div className="flex items-start gap-3">
                   <div className={`w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center shrink-0 ${latestVisual?.iconBg} ${latestVisual?.iconColor}`}>
                     <LatestSportIcon className="w-5 h-5 sm:w-6 sm:h-6 stroke-[2]" />
                   </div>
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                      <span className={`text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-md border ${latestVisual?.badgeBg} ${latestVisual?.badgeText} ${latestVisual?.badgeBorder}`}>
+                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${latestVisual?.badgeBg} ${latestVisual?.badgeText} ${latestVisual?.badgeBorder}`}>
                         {latestVisual?.label}
                       </span>
-                      <span className="text-[9px] sm:text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                        Garmin Connect
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground border border-border/60">
+                        {latestActivity.source === 'strava' ? 'Strava' : latestActivity.source === 'garmin' ? 'Garmin Connect' : 'Importado'}
                       </span>
                     </div>
-                    <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-tight">{latestActivity.title}</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    <h3 className="text-sm sm:text-base font-bold text-foreground leading-tight">{latestActivity.title}</h3>
+                    <p className="text-xs text-muted-foreground flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
                       <span>{latestActivity.date}</span>
                     </p>
                   </div>
                 </div>
 
                 {/* Métricas clave */}
-                <div className="grid grid-cols-3 sm:flex sm:items-center gap-3 sm:gap-5 text-xs text-slate-700 dark:text-slate-300 tabular-nums border-t sm:border-t-0 pt-2.5 sm:pt-0 border-slate-200 dark:border-slate-800">
+                <div className="grid grid-cols-3 sm:flex sm:items-center gap-3 sm:gap-5 text-xs text-muted-foreground tabular-nums border-t sm:border-t-0 pt-2.5 sm:pt-0 border-border/60">
                   {latestActivity.distanceKm ? (
                     <div>
-                      <span className="text-[9px] sm:text-[10px] text-slate-400 uppercase font-semibold block">Distancia</span>
-                      <strong className="text-sm sm:text-base font-black text-slate-900 dark:text-white">{latestActivity.distanceKm} km</strong>
+                      <span className="text-[11px] font-medium block">Distancia</span>
+                      <strong className="text-sm sm:text-base font-bold text-foreground">{latestActivity.distanceKm} km</strong>
                     </div>
                   ) : latestActivity.avgHr ? (
                     <div>
-                      <span className="text-[9px] sm:text-[10px] text-slate-400 uppercase font-semibold block">FC Media</span>
-                      <strong className="text-sm sm:text-base font-black text-slate-900 dark:text-white">{latestActivity.avgHr} bpm</strong>
+                      <span className="text-[11px] font-medium block">FC Media</span>
+                      <strong className="text-sm sm:text-base font-bold text-foreground">{latestActivity.avgHr} bpm</strong>
                     </div>
                   ) : null}
                   <div>
-                    <span className="text-[9px] sm:text-[10px] text-slate-400 uppercase font-semibold block">Tiempo</span>
-                    <strong className="text-sm sm:text-base font-black text-slate-900 dark:text-white">{latestActivity.durationMin} min</strong>
+                    <span className="text-[11px] font-medium block">Tiempo</span>
+                    <strong className="text-sm sm:text-base font-bold text-foreground">{latestActivity.durationMin} min</strong>
                   </div>
                   {latestActivity.avgPaceOrSpeed ? (
                     <div>
-                      <span className="text-[9px] sm:text-[10px] text-slate-400 uppercase font-semibold block">Ritmo / Vel</span>
-                      <strong className="text-sm sm:text-base font-black text-slate-900 dark:text-white">{latestActivity.avgPaceOrSpeed}</strong>
+                      <span className="text-[11px] font-medium block">Ritmo / Vel</span>
+                      <strong className="text-sm sm:text-base font-bold text-foreground">{latestActivity.avgPaceOrSpeed}</strong>
                     </div>
                   ) : latestActivity.calories ? (
                     <div>
-                      <span className="text-[9px] sm:text-[10px] text-slate-400 uppercase font-semibold block">Calorías</span>
-                      <strong className="text-sm sm:text-base font-black text-slate-900 dark:text-white">{latestActivity.calories} kcal</strong>
+                      <span className="text-[11px] font-medium block">Calorías</span>
+                      <strong className="text-sm sm:text-base font-bold text-foreground">{latestActivity.calories} kcal</strong>
                     </div>
                   ) : null}
                   {latestActivity.elevationGainM && (
                     <div>
-                      <span className="text-[9px] sm:text-[10px] text-slate-400 uppercase font-semibold block">Desnivel</span>
-                      <strong className="text-sm sm:text-base font-black text-emerald-600 dark:text-emerald-400">+{latestActivity.elevationGainM}m</strong>
+                      <span className="text-[11px] font-medium block">Desnivel</span>
+                      <strong className="text-sm sm:text-base font-bold text-primary">+{latestActivity.elevationGainM}m</strong>
                     </div>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="p-8 text-center text-xs text-slate-400">
-                No hay actividades registradas todavía. Pulsa en Cuentas para sincronizar tu Garmin o Strava.
+              <div className="p-6 text-center rounded-2xl bg-muted/40 border border-dashed border-border space-y-3">
+                <div className="w-11 h-11 rounded-full bg-secondary text-primary flex items-center justify-center mx-auto">
+                  <Activity className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-foreground">Sin sesiones recientes</p>
+                  <p className="text-xs text-muted-foreground">Sincroniza tu reloj o importa un GPX para analizar tu evolución.</p>
+                </div>
+                {onOpenSync && (
+                  <Button size="pill" variant="secondary" onClick={() => onOpenSync('garmin')} className="text-xs">
+                    Sincronizar Dispositivo
+                  </Button>
+                )}
               </div>
             )}
           </div>
 
-          {/* Tarjeta de Sugerencia del Coach y Racha Non-Zero */}
-          <div className="bg-white dark:bg-[#0F172A] rounded-2xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-6 shadow-[0_1px_3px_0_rgba(15,23,42,0.03)] space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          {/* Tarjeta de Sugerencia del Coach Dinámica y Racha Non-Zero */}
+          <div className="bg-card rounded-2xl border border-border/60 p-4 sm:p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between border-b border-border/60 pb-3">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">Prescripción Diaria</span>
+                <Sparkles className="w-4 h-4 text-primary" />
+                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Prescripción Diaria</span>
               </div>
-              <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
+              <span className="text-xs font-semibold text-primary bg-secondary px-2.5 py-0.5 rounded-full border border-primary/20 flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 Racha {habit.currentStreakDays}d
               </span>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-900 dark:bg-slate-950 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-slate-800">
+            <div className="p-4 rounded-2xl bg-secondary/70 border border-primary/20 text-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <span className="text-[10px] uppercase font-bold text-cyan-400 tracking-wider">Sesión Sugerida por Biometría</span>
-                <h4 className="text-sm sm:text-base font-bold text-white">Rodaje en Zona 2 Aeróbica o Salida en Bici (45-60 min)</h4>
-                <p className="text-xs text-slate-400">
-                  Tu VFC ({metrics.hrvValueMs} ms) y descanso permiten asimilar volumen a ritmo conversacional sin sobrecarga.
+                <span className="text-[11px] uppercase font-semibold text-primary tracking-wider">{readinessVerdict.headline}</span>
+                <h4 className="text-sm sm:text-base font-bold text-foreground">
+                  {recommendedPlan ? `${recommendedPlan.title} (${recommendedPlan.estimatedDurationMin} min)` : 'Sesión Aeróbica Z2 (45 min)'}
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  {recommendedPlan ? recommendedPlan.rationale : readinessVerdict.advice}
                 </p>
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <button
+                <Button
+                  size="pill"
                   onClick={() => onNavigateTab('coach')}
-                  className="px-3.5 py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black transition-all shadow-xs touch-target"
+                  className="text-xs"
                 >
                   Ver Sesión Coach
-                </button>
-                <button
-                  onClick={() => onNavigateTab('routes')}
-                  className="px-3 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition-all border border-slate-700 touch-target"
+                </Button>
+                <Button
+                  variant="outline"
+                  size="pill"
+                  onClick={() => {
+                    if (onNavigateRoutes && recommendedPlan?.suggestedRouteDistanceKm) {
+                      onNavigateRoutes('loop', recommendedPlan.sport, recommendedPlan.suggestedRouteDistanceKm);
+                    } else {
+                      onNavigateTab('routes');
+                    }
+                  }}
+                  className="text-xs"
                 >
                   Buscar Ruta
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -590,23 +612,23 @@ export function CorosDashboard({
           </div>
 
           {/* Acceso Rápido a Rutas, Heatmap y Eventos */}
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2">
+          <div className="pt-2 border-t border-border/60 grid grid-cols-3 gap-2">
             <button
-              onClick={() => onNavigateTab('routes')}
-              className="py-2.5 px-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold transition-all text-center touch-target"
+              onClick={() => (onNavigateRoutes ? onNavigateRoutes('database') : onNavigateTab('routes'))}
+              className="py-2.5 px-2 rounded-full bg-muted hover:bg-accent text-foreground text-xs font-semibold transition-all text-center touch-target"
             >
               Senderos
             </button>
             <button
-              onClick={() => onNavigateTab('routes')}
-              className="py-2.5 px-2 rounded-xl bg-cyan-50 dark:bg-cyan-950/60 hover:bg-cyan-100 dark:hover:bg-cyan-900/60 text-cyan-700 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800 text-xs font-bold transition-all text-center touch-target flex items-center justify-center gap-1"
+              onClick={() => (onNavigateRoutes ? onNavigateRoutes('heatmap') : onNavigateTab('routes'))}
+              className="py-2.5 px-2 rounded-full bg-secondary hover:bg-accent text-primary border border-primary/20 text-xs font-semibold transition-all text-center touch-target flex items-center justify-center gap-1"
             >
-              <Flame className="w-3.5 h-3.5 text-cyan-500 fill-cyan-500/20" />
+              <Flame className="w-3.5 h-3.5" />
               <span>Heatmap</span>
             </button>
             <button
               onClick={() => onNavigateTab('events')}
-              className="py-2.5 px-2 rounded-xl bg-slate-900 dark:bg-cyan-500 hover:bg-slate-800 dark:hover:bg-cyan-400 text-white dark:text-slate-950 text-xs font-bold transition-all text-center touch-target"
+              className="py-2.5 px-2 rounded-full bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold transition-all text-center touch-target"
             >
               Eventos
             </button>
@@ -634,7 +656,7 @@ export function CorosDashboard({
       {/* ============================================================== */}
       {/* 4.7. GESTOR DE DESGASTE DE MATERIAL (GEAR TRACKER) */}
       {/* ============================================================== */}
-      <GearTracker />
+      <GearTracker isAuthenticated={Boolean(currentUser)} />
 
       {/* ============================================================== */}
       {/* 5. CLUB PULSE COACH & RETOS DE GRUPO */}

@@ -24,12 +24,10 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#F8FAFC' },
-    { media: '(prefers-color-scheme: dark)', color: '#080D1A' },
+    { media: '(prefers-color-scheme: light)', color: '#F6F7F4' },
+    { media: '(prefers-color-scheme: dark)', color: '#0F1713' },
   ],
 };
 
@@ -68,7 +66,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="min-h-full flex flex-col antialiased bg-[var(--background)] text-[var(--foreground)] selection:bg-cyan-500/20 selection:text-cyan-300">
+      <body className="min-h-full flex flex-col antialiased bg-background text-foreground selection:bg-primary/20 selection:text-primary">
         {children}
       </body>
     </html>

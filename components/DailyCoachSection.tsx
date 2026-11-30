@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { BiometricMetrics, DailyWorkoutPlan, SportType } from '@/types';
+import { BiometricMetrics, DailyWorkoutPlan, PopularEvent, SportType } from '@/types';
 import { generateDailyPlans, calculateReadinessVerdict } from '@/lib/coach-engine';
 import { downloadStructuredWorkout } from '@/lib/workout-export';
 import { WeeklyTrainingPlanner } from './WeeklyTrainingPlanner';
@@ -20,7 +20,9 @@ import {
   AlertCircle,
   Download,
   Calendar,
-  Watch
+  Watch,
+  Zap,
+  Target,
 } from 'lucide-react';
 
 interface DailyCoachSectionProps {
@@ -29,6 +31,7 @@ interface DailyCoachSectionProps {
   onCompleteWorkout: (workoutTitle: string) => void;
   todayCompleted: boolean;
   completedWorkoutTitle?: string;
+  activeTargetEvent?: PopularEvent | null;
 }
 
 export function DailyCoachSection({
@@ -37,6 +40,7 @@ export function DailyCoachSection({
   onCompleteWorkout,
   todayCompleted,
   completedWorkoutTitle,
+  activeTargetEvent,
 }: DailyCoachSectionProps) {
   const [selectedTimeMin, setSelectedTimeMin] = useState<number>(45);
   const [selectedSport, setSelectedSport] = useState<SportType | 'all'>('all');
@@ -84,11 +88,17 @@ export function DailyCoachSection({
       <div className="bg-slate-900 text-white rounded-2xl p-6 shadow-sm border border-slate-800">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
                 <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
                 Coach Adaptativo IA
               </span>
+              {activeTargetEvent && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                  <Target className="w-3.5 h-3.5" />
+                  Reto: {activeTargetEvent.name} ({activeTargetEvent.day} {activeTargetEvent.month})
+                </span>
+              )}
               <span className="text-xs text-slate-400 font-medium">
                 Basado en tu VFC ({metrics.hrvValueMs}ms) y Body Battery ({metrics.bodyBattery}%)
               </span>
@@ -159,7 +169,14 @@ export function DailyCoachSection({
 
       {/* VISTA 1: CALENDARIO SEMANAL INTERACTIVO */}
       {coachView === 'weekly' && (
-        <WeeklyTrainingPlanner metrics={metrics} />
+        <WeeklyTrainingPlanner
+          metrics={metrics}
+          onSelectDayWorkout={(workout) => {
+            if (workout.distanceKm) {
+              onSelectRouteForWorkout(workout.sport, workout.distanceKm);
+            }
+          }}
+        />
       )}
 
       {/* VISTA 2: SESIÓN DE HOY */}
@@ -256,11 +273,16 @@ export function DailyCoachSection({
                     : 'bg-white/60 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-850'
                 }`}
               >
-                <SportIcon className={`w-3.5 h-3.5 ${isSelected ? 'text-indigo-600 dark:text-cyan-400' : 'text-slate-400'}`} />
-                <span>
-                  {p.category === 'primary' && '★ Recomendación Óptima'}
+                <SportIcon className={`w-3.5 h-3.5 ${isSelected ? 'text-primary' : 'text-muted-foreground'}`} />
+                <span className="flex items-center gap-1">
+                  {p.category === 'primary' && 'Recomendación Óptima'}
                   {p.category === 'alternative' && 'Opción Alternativa'}
-                  {p.category === 'non_zero_rescue' && '⚡ Micro-Dosis (12m)'}
+                  {p.category === 'non_zero_rescue' && (
+                    <>
+                      <Zap className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Micro-Dosis (12m)</span>
+                    </>
+                  )}
                 </span>
                 <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 tabular-nums">
                   {p.estimatedDurationMin}m
@@ -303,11 +325,11 @@ export function DailyCoachSection({
                 <div className="flex flex-wrap items-center gap-2 shrink-0 pt-2 sm:pt-0">
                   <button
                     onClick={() => handleExportWorkout(currentPlan)}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/60 hover:bg-cyan-100 dark:hover:bg-cyan-900 text-cyan-800 dark:text-cyan-300 text-xs font-bold border border-cyan-200 dark:border-cyan-800 transition-all touch-target"
-                    title="Descargar sesión estructurada con intervalos para Garmin o COROS"
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-secondary hover:bg-accent text-primary text-xs font-semibold border border-primary/20 transition-all touch-target"
+                    title="Descargar sesión estructurada (.ZWO) para Garmin Connect o COROS"
                   >
-                    <Watch className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-                    <span>Enviar al Reloj (.FIT)</span>
+                    <Watch className="w-4 h-4" />
+                    <span>Exportar Entreno (.ZWO)</span>
                   </button>
 
                   {currentPlan.suggestedRouteDistanceKm && (

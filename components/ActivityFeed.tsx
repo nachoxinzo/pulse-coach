@@ -287,7 +287,20 @@ export function ActivityFeed({ activities }: ActivityFeedProps) {
       {/* VISTA 4: LISTA DE ACTIVIDADES CON ANÁLISIS DE TELEMETRÍA */}
       {activeTab === 'feed' && (
         <div className="space-y-3">
-          {activities.map((act) => {
+          {activities.length === 0 ? (
+            <div className="bg-card rounded-2xl border border-border/60 p-8 text-center space-y-3 shadow-sm">
+              <div className="w-12 h-12 rounded-full bg-secondary text-primary flex items-center justify-center mx-auto">
+                <Footprints className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-foreground">Aún no hay sesiones registradas</p>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                  Sincroniza tu reloj Garmin Connect o importa un archivo GPX desde el panel «Hoy» para analizar tu telemetría aquí.
+                </p>
+              </div>
+            </div>
+          ) : (
+            activities.map((act) => {
             const visual = getSportVisual(act.sport, act.title);
             const SportIcon = visual.icon;
             const isGarmin = act.source === 'garmin';
@@ -296,7 +309,7 @@ export function ActivityFeed({ activities }: ActivityFeedProps) {
               <div 
                 key={act.id}
                 onClick={() => setSelectedActivity(act)}
-                className="bg-white dark:bg-[#0F172A] rounded-xl border border-slate-200/90 dark:border-slate-800 p-4 sm:p-5 shadow-[0_1px_3px_0_rgba(15,23,42,0.03)] hover:border-cyan-500/50 hover:shadow-md transition-all cursor-pointer group"
+                className="bg-card rounded-2xl border border-border/60 p-4 sm:p-5 shadow-xs hover:border-primary/40 hover:shadow-md transition-all cursor-pointer group"
               >
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                   
@@ -388,7 +401,8 @@ export function ActivityFeed({ activities }: ActivityFeedProps) {
                 </div>
               </div>
             );
-          })}
+          })
+          )}
         </div>
       )}
 

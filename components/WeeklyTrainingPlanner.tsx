@@ -42,111 +42,137 @@ interface WeeklyTrainingPlannerProps {
   onSelectDayWorkout?: (workout: PlannedDayWorkout) => void;
 }
 
-const INITIAL_WEEK_SCHEDULE: PlannedDayWorkout[] = [
-  {
-    id: 'plan-mon',
-    dayIndex: 0,
-    dayName: 'Lunes',
-    dateStr: '19 Oct',
-    isToday: false,
-    status: 'completed',
-    title: 'Rodaje Progresivo en Parque Central',
-    sport: 'running',
-    durationMin: 42,
-    intensityZone: 'Z2 Base Aeróbica',
-    rationale: 'Activación muscular de inicio de semana.',
-    distanceKm: 8.4,
-  },
-  {
-    id: 'plan-tue',
-    dayIndex: 1,
-    dayName: 'Martes',
-    dateStr: '20 Oct',
-    isToday: false,
-    status: 'completed',
-    title: 'Fondo Aeróbico de Ciclismo',
-    sport: 'cycling',
-    durationMin: 78,
-    intensityZone: 'Z2 Base Aeróbica',
-    rationale: 'Volumen aeróbico sin impacto articular.',
-    distanceKm: 34.2,
-  },
-  {
-    id: 'plan-wed',
-    dayIndex: 2,
-    dayName: 'Miércoles',
-    dateStr: '21 Oct',
-    isToday: false,
-    status: 'completed',
-    title: 'Fuerza Funcional & Estabilidad Core',
-    sport: 'strength_mobility',
-    durationMin: 35,
-    intensityZone: 'Z1 Recuperación',
-    rationale: 'Refuerzo de cadena posterior y glúteos.',
-  },
-  {
-    id: 'plan-thu',
-    dayIndex: 3,
-    dayName: 'Jueves',
-    dateStr: '22 Oct',
-    isToday: true,
-    status: 'planned',
-    title: 'Series de Umbral Lactato (4x1000m)',
-    sport: 'running',
-    durationMin: 45,
-    intensityZone: 'Z4 Umbral',
-    rationale: 'Estímulo anaeróbico controlado para mejorar VO2 máx.',
-    distanceKm: 8.0,
-  },
-  {
-    id: 'plan-fri',
-    dayIndex: 4,
-    dayName: 'Viernes',
-    dateStr: '23 Oct',
-    isToday: false,
-    status: 'planned',
-    title: 'Movilidad Suave o Descanso Activo',
-    sport: 'strength_mobility',
-    durationMin: 25,
-    intensityZone: 'Z1 Recuperación',
-    rationale: 'Asimilación de la carga previa al fin de semana.',
-  },
-  {
-    id: 'plan-sat',
-    dayIndex: 5,
-    dayName: 'Sábado',
-    dateStr: '24 Oct',
-    isToday: false,
-    status: 'planned',
-    title: 'Tirada Larga por Senderos (Trail / BTT)',
-    sport: 'trail',
-    durationMin: 90,
-    intensityZone: 'Z2 Base Aeróbica',
-    rationale: 'Consolidación de fondo y resistencia mitocondrial.',
-    distanceKm: 15.0,
-  },
-  {
-    id: 'plan-sun',
-    dayIndex: 6,
-    dayName: 'Domingo',
-    dateStr: '25 Oct',
-    isToday: false,
-    status: 'rest',
-    title: 'Día de Descanso Total & Regeneración',
-    sport: 'strength_mobility',
-    durationMin: 0,
-    intensityZone: 'Descanso Total',
-    rationale: 'Reparación de glucógeno y reposo del sistema nervioso simpático.',
-  },
-];
+function buildCurrentWeekSchedule(): PlannedDayWorkout[] {
+  const now = new Date();
+  const todayIdx = (now.getDay() + 6) % 7; // Lunes = 0 ... Domingo = 6
+  const monday = new Date(now);
+  monday.setDate(now.getDate() - todayIdx);
+  const months = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+  const templates: Omit<PlannedDayWorkout, 'dateStr' | 'isToday' | 'status'>[] = [
+    {
+      id: 'plan-mon',
+      dayIndex: 0,
+      dayName: 'Lunes',
+      title: 'Rodaje Progresivo en Parque Central',
+      sport: 'running',
+      durationMin: 42,
+      intensityZone: 'Z2 Base Aeróbica',
+      rationale: 'Activación muscular de inicio de semana.',
+      distanceKm: 8.4,
+    },
+    {
+      id: 'plan-tue',
+      dayIndex: 1,
+      dayName: 'Martes',
+      title: 'Fondo Aeróbico de Ciclismo',
+      sport: 'cycling',
+      durationMin: 78,
+      intensityZone: 'Z2 Base Aeróbica',
+      rationale: 'Volumen aeróbico sin impacto articular.',
+      distanceKm: 34.2,
+    },
+    {
+      id: 'plan-wed',
+      dayIndex: 2,
+      dayName: 'Miércoles',
+      title: 'Fuerza Funcional & Estabilidad Core',
+      sport: 'strength_mobility',
+      durationMin: 35,
+      intensityZone: 'Z1 Recuperación',
+      rationale: 'Refuerzo de cadena posterior y glúteos.',
+    },
+    {
+      id: 'plan-thu',
+      dayIndex: 3,
+      dayName: 'Jueves',
+      title: 'Series de Umbral Lactato (4x1000m)',
+      sport: 'running',
+      durationMin: 45,
+      intensityZone: 'Z4 Umbral',
+      rationale: 'Estímulo anaeróbico controlado para mejorar VO2 máx.',
+      distanceKm: 8.0,
+    },
+    {
+      id: 'plan-fri',
+      dayIndex: 4,
+      dayName: 'Viernes',
+      title: 'Movilidad Suave o Descanso Activo',
+      sport: 'strength_mobility',
+      durationMin: 25,
+      intensityZone: 'Z1 Recuperación',
+      rationale: 'Asimilación de la carga previa al fin de semana.',
+    },
+    {
+      id: 'plan-sat',
+      dayIndex: 5,
+      dayName: 'Sábado',
+      title: 'Tirada Larga por Senderos (Trail / BTT)',
+      sport: 'trail',
+      durationMin: 90,
+      intensityZone: 'Z2 Base Aeróbica',
+      rationale: 'Consolidación de fondo y resistencia mitocondrial.',
+      distanceKm: 15.0,
+    },
+    {
+      id: 'plan-sun',
+      dayIndex: 6,
+      dayName: 'Domingo',
+      title: 'Día de Descanso Total & Regeneración',
+      sport: 'strength_mobility',
+      durationMin: 0,
+      intensityZone: 'Descanso Total',
+      rationale: 'Reparación de glucógeno y reposo del sistema nervioso simpático.',
+    },
+  ];
+
+  return templates.map((tpl, idx) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + idx);
+    const dateStr = `${d.getDate()} ${months[d.getMonth()]}`;
+    const isToday = idx === todayIdx;
+    const status: PlannedDayWorkout['status'] =
+      tpl.intensityZone === 'Descanso Total'
+        ? 'rest'
+        : idx < todayIdx
+        ? 'completed'
+        : 'planned';
+    return { ...tpl, dateStr, isToday, status };
+  });
+}
 
 export function WeeklyTrainingPlanner({ metrics, onSelectDayWorkout }: WeeklyTrainingPlannerProps) {
-  const [schedule, setSchedule] = useState<PlannedDayWorkout[]>(INITIAL_WEEK_SCHEDULE);
-  const [selectedDayId, setSelectedDayId] = useState<string>('plan-thu');
+  const [schedule, setSchedule] = useState<PlannedDayWorkout[]>(() => buildCurrentWeekSchedule());
+  const [selectedDayId, setSelectedDayId] = useState<string>(() => {
+    const todayIdx = (new Date().getDay() + 6) % 7;
+    return buildCurrentWeekSchedule()[todayIdx]?.id || 'plan-thu';
+  });
   const [autoFatigueAdaptation, setAutoFatigueAdaptation] = useState<boolean>(true);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
-  const selectedWorkout = schedule.find((s) => s.id === selectedDayId) || schedule[3];
+  const hasHighFatigue = metrics.acwr > 1.3 || metrics.trainingReadiness < 50;
+
+  // Aplicar adaptación antilesión en tiempo real si está activada y hay fatiga elevada
+  const effectiveSchedule = schedule.map((item) => {
+    if (
+      autoFatigueAdaptation &&
+      hasHighFatigue &&
+      item.status === 'planned' &&
+      (item.intensityZone === 'Z4 Umbral' || item.intensityZone === 'Z5 Intervalos')
+    ) {
+      return {
+        ...item,
+        status: 'adapted' as const,
+        intensityZone: 'Z2 Base Aeróbica' as const,
+        title: `Adaptado Z2: ${item.title.replace(/Series de Umbral.*|Intervalos.*/i, 'Rodaje Aeróbico Protector')}`,
+        durationMin: Math.max(30, Math.round(item.durationMin * 0.85)),
+        rationale: `Protección Antilesión activa (ACWR ${metrics.acwr}, Readiness ${metrics.trainingReadiness}%): rebajamos intensidad de Z4/Z5 a Z2 regenerativa.`,
+      };
+    }
+    return item;
+  });
+
+  const selectedWorkout = effectiveSchedule.find((s) => s.id === selectedDayId) || effectiveSchedule[0];
 
   // Reasignar sesión a otro día o cambiar estado
   const handleMoveToTomorrow = (dayId: string) => {
@@ -207,24 +233,24 @@ export function WeeklyTrainingPlanner({ metrics, onSelectDayWorkout }: WeeklyTra
   };
 
   // Métricas del plan semanal
-  const totalMinutes = schedule.reduce((acc, s) => acc + (s.status === 'completed' || s.status === 'planned' || s.status === 'adapted' ? s.durationMin : 0), 0);
-  const completedMinutes = schedule.filter((s) => s.status === 'completed').reduce((acc, s) => acc + s.durationMin, 0);
+  const totalMinutes = effectiveSchedule.reduce((acc, s) => acc + (s.status === 'completed' || s.status === 'planned' || s.status === 'adapted' ? s.durationMin : 0), 0);
+  const completedMinutes = effectiveSchedule.filter((s) => s.status === 'completed').reduce((acc, s) => acc + s.durationMin, 0);
   const percentCompleted = Math.round((completedMinutes / Math.max(1, totalMinutes)) * 100);
 
   return (
     <div className="space-y-4">
       
       {/* Cabecera del Planificador */}
-      <div className="bg-white dark:bg-[#0F172A] p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-sm space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+      <div className="bg-card p-4 sm:p-5 rounded-2xl border border-border/60 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border/60">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 dark:text-cyan-400 bg-indigo-50 dark:bg-cyan-950/60 px-2.5 py-0.5 rounded-md border border-indigo-200 dark:border-cyan-800 flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-primary bg-secondary px-2.5 py-0.5 rounded-full border border-primary/20 flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5" />
                 Periodización Adaptativa Semanal
               </span>
-              <span className="text-xs text-slate-500 tabular-nums">
-                Semana 42 / 2026
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {effectiveSchedule[0]?.dateStr} – {effectiveSchedule[6]?.dateStr}
               </span>
             </div>
             <h3 className="text-lg font-bold text-slate-900 dark:text-white mt-1">
@@ -290,7 +316,7 @@ export function WeeklyTrainingPlanner({ metrics, onSelectDayWorkout }: WeeklyTra
 
       {/* Grid Interactivo de los 7 Días de la Semana */}
       <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
-        {schedule.map((item) => {
+        {effectiveSchedule.map((item) => {
           const isSelected = selectedDayId === item.id;
           const isCompleted = item.status === 'completed';
           const isRest = item.status === 'rest';
@@ -386,20 +412,30 @@ export function WeeklyTrainingPlanner({ metrics, onSelectDayWorkout }: WeeklyTra
             <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
               <button
                 onClick={() => handleToggleCompleted(selectedWorkout.id)}
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all touch-target ${
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all touch-target ${
                   selectedWorkout.status === 'completed'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                    : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                    ? 'bg-secondary text-primary border border-primary/25'
+                    : 'bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs'
                 }`}
               >
                 <CheckCircle2 className="w-4 h-4 stroke-[2]" />
-                <span>{selectedWorkout.status === 'completed' ? 'Completado ✓' : 'Marcar como Hecho'}</span>
+                <span>{selectedWorkout.status === 'completed' ? 'Completado' : 'Marcar como Hecho'}</span>
               </button>
+
+              {selectedWorkout.distanceKm && onSelectDayWorkout && (
+                <button
+                  onClick={() => onSelectDayWorkout(selectedWorkout)}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-secondary hover:bg-accent text-primary text-xs font-semibold border border-primary/20 transition-all touch-target"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>Generar Ruta ({selectedWorkout.distanceKm} km)</span>
+                </button>
+              )}
 
               {selectedWorkout.dayIndex < 6 && (
                 <button
                   onClick={() => handleMoveToTomorrow(selectedWorkout.id)}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold transition-all touch-target"
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-muted hover:bg-accent text-foreground text-xs font-semibold transition-all touch-target"
                   title="Posponer o mover esta sesión al día siguiente"
                 >
                   <MoveRight className="w-3.5 h-3.5" />

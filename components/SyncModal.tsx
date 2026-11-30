@@ -15,6 +15,9 @@ import {
   ArrowRight,
   Info
 } from 'lucide-react';
+import { parseGpxXml } from '@/lib/gpx-parser';
+import { encodePolyline, simplifyCoordinates } from '@/lib/polyline';
+import { saveHeatmapTrack } from '@/lib/heatmap-storage';
 
 interface SyncModalProps {
   isOpen: boolean;
@@ -59,16 +62,57 @@ export function SyncModal({ isOpen, onClose, onSyncSuccess, initialTab = 'coros'
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setUploadedFileName(file.name);
-      setSyncStatusMsg(`Archivo "${file.name}" cargado con éxito. Procesando telemetría para tu cálculo de fatiga...`);
-      setTimeout(() => {
-        setSyncStatusMsg(`¡Actividad de "${file.name}" sumada a tu carga de entrenamiento!`);
-        if (onSyncSuccess) onSyncSuccess();
-      }, 1500);
+    if (!file) return;
+
+    if (file.size > 2 * 1024 * 1024) {
+      setSyncStatusMsg('El archivo supera el límite de 2 MB. Reduce la resolución del track antes de importarlo.');
+      return;
     }
+
+    setUploadedFileName(file.name);
+    const lowerName = file.name.toLowerCase();
+
+    if (lowerName.endsWith('.gpx') || lowerName.endsWith('.xml')) {
+      setSyncStatusMsg(`Procesando coordenadas GPX reales de "${file.name}"...`);
+      try {
+        const xmlText = await file.text();
+        const parsed = parseGpxXml(xmlText);
+        if (parsed.coordinates.length < 2) {
+          setSyncStatusMsg(`No se encontraron puntos GPS válidos en "${file.name}".`);
+          return;
+        }
+        const simplified = simplifyCoordinates(parsed.coordinates, 0.00012);
+        const poly = encodePolyline(simplified);
+        const inferredSport = activeTab === 'igpsport' ? 'mtb' : 'trail';
+        const trackTitle =
+          parsed.name && parsed.name !== 'Track Importado'
+            ? parsed.name
+            : file.name.replace(/\.(gpx|xml)$/i, '');
+        await saveHeatmapTrack({
+          id: `gpx-${Date.now()}`,
+          title: trackTitle,
+          sport: inferredSport,
+          date: new Date().toISOString().slice(0, 10),
+          distanceKm: parsed.totalDistanceKm,
+          elevationGainM: parsed.totalElevationGainM,
+          polyline: poly,
+          coordinatesCount: simplified.length,
+        });
+        setSyncStatusMsg(
+          `GPX importado: "${trackTitle}" (${parsed.totalDistanceKm} km · +${parsed.totalElevationGainM} m) añadido a tu Heatmap GPS.`
+        );
+        if (onSyncSuccess) onSyncSuccess();
+      } catch {
+        setSyncStatusMsg(`No se pudo leer el archivo GPX "${file.name}". Verifica que sea XML GPX 1.0/1.1 válido.`);
+      }
+      return;
+    }
+
+    setSyncStatusMsg(
+      `Archivo "${file.name}" seleccionado. Para importar trazados al Heatmap y análisis de desnivel, exporta la sesión como .GPX desde tu app COROS/iGPSPORT/Strava.`
+    );
   };
 
   return (

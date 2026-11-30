@@ -12,7 +12,8 @@ import {
   AlertTriangle,
   ArrowRight,
   ShieldCheck,
-  Target
+  Target,
+  Lightbulb
 } from 'lucide-react';
 import { ActivitySession } from '@/types';
 
@@ -364,8 +365,9 @@ export function FitnessFreshnessChart({ activities = [] }: FitnessFreshnessProps
 
         {/* Footer explicativo de la franja */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-slate-800 text-[11px] text-slate-400">
-          <span>
-            💡 <strong>Regla del Tapering:</strong> En los 10 días previos al evento objetivo, reduce el volumen un 40-50% pero mantén intensidad corta para elevar el TSB a +15.
+          <span className="flex items-center gap-1.5">
+            <Lightbulb className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span><strong>Regla del Tapering:</strong> En los 10 días previos al evento objetivo, reduce el volumen un 40-50% pero mantén intensidad corta para elevar el TSB a +15.</span>
           </span>
           <span className="text-slate-500 shrink-0">
             Fuente: Banister Impulse Model

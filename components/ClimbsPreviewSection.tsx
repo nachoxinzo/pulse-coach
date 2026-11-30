@@ -29,12 +29,12 @@ export function ClimbsPreviewSection({
 
   if (climbs.length === 0) {
     return (
-      <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/90 text-xs text-slate-500 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Mountain className="w-4 h-4 text-slate-400 shrink-0" />
-          <span><strong>Perfil Llano:</strong> No se detectan puertos ni subidas categorizadas (&gt;400m al 3%) en este trazado.</span>
+      <div className="p-4 bg-card rounded-2xl border border-border/60 text-xs text-muted-foreground flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <Mountain className="w-4 h-4 text-primary shrink-0" />
+          <span><strong className="text-foreground">Perfil Llano:</strong> No se detectan puertos ni subidas categorizadas (&gt;400m al 3%) en este trazado.</span>
         </div>
-        <span className="text-[10px] uppercase font-bold text-slate-400 bg-white px-2 py-0.5 rounded border border-slate-200">
+        <span className="text-[11px] uppercase font-semibold text-muted-foreground bg-muted px-2.5 py-0.5 rounded-full border border-border/60 shrink-0">
           Sin Puertos
         </span>
       </div>
@@ -54,35 +54,35 @@ export function ClimbsPreviewSection({
   const maxRampOverall = Math.max(...climbs.map((c) => c.maxGradientPct));
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden">
+    <div className="bg-card rounded-2xl border border-border/60 shadow-sm overflow-hidden">
       
       {/* Cabecera Desplegable */}
       <div 
         onClick={() => setIsExpanded(!isExpanded)}
-        className="px-4 py-3 bg-slate-50/80 hover:bg-slate-100/70 border-b border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2 cursor-pointer transition-colors"
+        className="px-4 py-3 bg-muted/40 hover:bg-muted/70 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 cursor-pointer transition-colors"
       >
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-orange-100 text-orange-700 flex items-center justify-center shrink-0 border border-orange-200">
-            <Mountain className="w-4 h-4 stroke-[2.2]" />
+          <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 border border-amber-500/25">
+            <Mountain className="w-4 h-4 stroke-[2]" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <h4 className="text-xs sm:text-sm font-bold text-slate-900 tracking-tight">
-                Previsualización de Subidas & Puertos (ClimbPro)
+            <div className="flex flex-wrap items-center gap-2">
+              <h4 className="text-xs sm:text-sm font-semibold text-foreground tracking-tight">
+                Previsualización de Subidas &amp; Puertos (ClimbPro)
               </h4>
-              <span className="text-[10px] font-black px-2 py-0.5 rounded-md bg-orange-600 text-white">
+              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-primary text-primary-foreground">
                 {climbs.length} {climbs.length === 1 ? 'Subida' : 'Subidas'}
               </span>
             </div>
-            <p className="text-[11px] text-slate-500 font-medium">
-              {summaryLabels} • Rampa máxima en ruta: <strong className="text-rose-700">{maxRampOverall}%</strong>
+            <p className="text-xs text-muted-foreground font-medium">
+              {summaryLabels} • Rampa máxima: <strong className="text-destructive">{maxRampOverall}%</strong>
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3 self-end sm:self-auto">
           {/* Leyenda de Pendientes */}
-          <div className="hidden lg:flex items-center gap-2 text-[10px] font-bold text-slate-500">
+          <div className="hidden lg:flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
             <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> 0-3%
             </span>
@@ -102,7 +102,7 @@ export function ClimbsPreviewSection({
 
           <button
             type="button"
-            className="p-1 text-slate-400 hover:text-slate-700 rounded transition-transform"
+            className="p-1.5 text-muted-foreground hover:text-foreground rounded-lg transition-transform"
             aria-label="Alternar visualización de subidas"
           >
             <ChevronDown className={`w-4 h-4 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
@@ -112,10 +112,11 @@ export function ClimbsPreviewSection({
 
       {/* Lista de Subidas Expandible */}
       {isExpanded && (
-        <div className="p-4 space-y-3 bg-white">
+        <div className="p-4 space-y-3 bg-card">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {climbs.map((climb) => {
               const isSelected = selectedClimbId === climb.id;
+              const totalSectorM = climb.sectors.reduce((acc, s) => acc + s.lengthM, 0) || 1;
 
               return (
                 <div
@@ -123,47 +124,47 @@ export function ClimbsPreviewSection({
                   onClick={() => onSelectClimb && onSelectClimb(climb)}
                   className={`p-3.5 rounded-xl border transition-all text-xs flex flex-col justify-between ${
                     isSelected
-                      ? 'bg-amber-50/50 border-amber-500 shadow-sm ring-2 ring-amber-200'
-                      : 'bg-slate-50/70 hover:bg-slate-50 border-slate-200/90 hover:border-slate-300'
+                      ? 'bg-primary/5 border-primary shadow-sm ring-2 ring-primary/20'
+                      : 'bg-muted/35 hover:bg-muted/60 border-border/60'
                   } ${onSelectClimb ? 'cursor-pointer' : ''}`}
                 >
                   <div>
                     {/* Fila Superior: Badge Categoría + Km Inicio */}
-                    <div className="flex items-center justify-between mb-2">
-                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-md border ${climb.categoryBadge.bgColor} ${climb.categoryBadge.textColor} ${climb.categoryBadge.borderColor}`}>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${climb.categoryBadge.bgColor} ${climb.categoryBadge.textColor} ${climb.categoryBadge.borderColor}`}>
                         {climb.categoryBadge.label}
                       </span>
-                      <span className="text-[11px] font-bold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200 tabular-nums">
+                      <span className="text-[11px] font-semibold text-muted-foreground bg-card px-2.5 py-0.5 rounded-full border border-border/60 tabular-nums">
                         Inicia en Km {climb.startKm}
                       </span>
                     </div>
 
                     {/* Nombre y Estadísticas Clave */}
                     <div className="flex items-baseline justify-between mb-1">
-                      <h5 className="font-extrabold text-slate-900 text-sm tracking-tight">
+                      <h5 className="font-semibold text-foreground text-sm tracking-tight">
                         {climb.name}
                       </h5>
-                      <span className="text-xs font-black text-rose-700 tabular-nums">
+                      <span className="text-xs font-bold text-destructive tabular-nums">
                         +{climb.elevationGainM} m
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-3 gap-2 py-2 text-center bg-white rounded-lg border border-slate-200/70 my-2">
+                    <div className="grid grid-cols-3 gap-2 py-2 text-center bg-card rounded-xl border border-border/60 my-2">
                       <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Longitud</span>
-                        <span className="font-extrabold text-slate-800 tabular-nums text-xs">
+                        <span className="text-[11px] font-medium text-muted-foreground block">Longitud</span>
+                        <span className="font-bold text-foreground tabular-nums text-xs">
                           {climb.lengthKm} km
                         </span>
                       </div>
                       <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Pendiente Media</span>
-                        <span className="font-extrabold text-slate-800 tabular-nums text-xs">
+                        <span className="text-[11px] font-medium text-muted-foreground block">Pendiente</span>
+                        <span className="font-bold text-foreground tabular-nums text-xs">
                           {climb.avgGradientPct}%
                         </span>
                       </div>
                       <div>
-                        <span className="text-[9px] uppercase font-bold text-slate-400 block">Rampa Máx</span>
-                        <span className="font-extrabold text-rose-600 tabular-nums text-xs">
+                        <span className="text-[11px] font-medium text-muted-foreground block">Rampa Máx</span>
+                        <span className="font-bold text-destructive tabular-nums text-xs">
                           {climb.maxGradientPct}%
                         </span>
                       </div>
@@ -173,14 +174,14 @@ export function ClimbsPreviewSection({
                   <div>
                     {/* Barra de Colores del Puerto (ClimbPro Gradient Segments) */}
                     <div className="mt-1">
-                      <div className="flex justify-between text-[10px] text-slate-400 font-semibold mb-1">
+                      <div className="flex justify-between text-[11px] text-muted-foreground font-medium mb-1 tabular-nums">
                         <span>Cota {climb.startElevationM}m</span>
                         <span>Cima {climb.summitElevationM}m (Km {climb.endKm})</span>
                       </div>
 
-                      <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-slate-200">
+                      <div className="h-2.5 w-full rounded-full overflow-hidden flex bg-muted">
                         {climb.sectors.map((sec, sIdx) => {
-                          const widthPct = Math.max(4, (sec.lengthM / (climb.lengthKm * 1000)) * 100);
+                          const widthPct = (sec.lengthM / totalSectorM) * 100;
                           return (
                             <div
                               key={sIdx}
@@ -199,8 +200,8 @@ export function ClimbsPreviewSection({
             })}
           </div>
 
-          <p className="text-[11px] text-slate-400 italic pt-1">
-            * Detección calculada con el algoritmo estándar de Garmin ClimbPro / Strava (criterio FIETS). Los ciclocomputadores GPS activarán la pantalla en tiempo real al aproximarte a cada tramo.
+          <p className="text-[11px] text-muted-foreground pt-1">
+            * Haz clic en cualquier subida para resaltarla y centrarla directamente en el mapa.
           </p>
         </div>
       )}

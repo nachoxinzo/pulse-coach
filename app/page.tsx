@@ -54,6 +54,8 @@ export default function Home() {
         'pulse_food_strategy',
         'pulse_user_ftp',
         'pulse_user_prs',
+        'pulse_saved_routes',
+        'pulse_target_event',
       ];
       userScopedKeys.forEach((key) => localStorage.removeItem(key));
     } catch {
@@ -101,6 +103,17 @@ export default function Home() {
 
   useEffect(() => {
     loadUserData();
+    try {
+      const savedTarget = localStorage.getItem('pulse_target_event');
+      if (savedTarget) {
+        setActiveTargetEvent(JSON.parse(savedTarget));
+      }
+    } catch {
+      // Ignorar
+    }
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator && process.env.NODE_ENV === 'production') {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
   }, []);
 
   const handleLogout = async () => {
@@ -143,8 +156,8 @@ export default function Home() {
   };
 
   // Estados de ruta seleccionada desde el Coach o Heatmap
-  const [routeSport, setRouteSport] = useState<SportType>('running');
-  const [routeDistanceKm, setRouteDistanceKm] = useState<number>(8);
+  const [routeSport, setRouteSport] = useState<SportType>('trail');
+  const [routeDistanceKm, setRouteDistanceKm] = useState<number>(14);
   const [routeMode, setRouteMode] = useState<'loop' | 'database' | 'heatmap'>('loop');
 
   const saveHabitState = (newHabit: NonZeroHabit) => {
@@ -192,15 +205,33 @@ export default function Home() {
 
   // Salto directo desde el Coach a las Rutas
   const handleSelectRouteForWorkout = (sport: SportType, distanceKm: number) => {
+    setRouteMode('loop');
     setRouteSport(sport);
     setRouteDistanceKm(distanceKm);
     setActiveTab('routes');
   };
 
+  // Salto directo desde Dashboard a cualquier modo de Rutas (Bucle, Senderos o Heatmap)
+  const handleNavigateRoutes = (mode: 'loop' | 'database' | 'heatmap', sport?: SportType, distanceKm?: number) => {
+    setRouteMode(mode);
+    if (sport) setRouteSport(sport);
+    if (distanceKm) setRouteDistanceKm(distanceKm);
+    setActiveTab('routes');
+  };
+
+  const handleSetTargetEvent = (ev: PopularEvent) => {
+    setActiveTargetEvent(ev);
+    try {
+      localStorage.setItem('pulse_target_event', JSON.stringify(ev));
+    } catch {
+      // Ignorar
+    }
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--background)] text-[var(--foreground)] transition-colors">
+    <div className="min-h-screen flex flex-col bg-background text-foreground transition-colors">
       
-      {/* Barra de Navegación Superior y Móvil Drawer */}
+      {/* Barra de Navegación Superior, Barra Inferior Móvil y Drawer */}
       <Navbar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -216,9 +247,9 @@ export default function Home() {
 
       {/* Banner de Aviso en Modo Demo */}
       {!currentUser && isDemoMode && (
-        <div className="bg-gradient-to-r from-amber-500/10 via-cyan-500/10 to-indigo-500/10 border-b border-amber-500/20 dark:border-amber-500/30 py-2 px-3 sm:px-4">
+        <div className="bg-secondary/80 border-b border-border/60 py-2 px-3 sm:px-4">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-1.5 sm:gap-2 text-xs">
-            <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300 text-center sm:text-left">
+            <div className="flex items-center gap-2 text-foreground text-center sm:text-left">
               <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping shrink-0" />
               <span>
                 <strong>Modo Demo Activo:</strong> Estás explorando con telemetría de muestra.
@@ -227,14 +258,14 @@ export default function Home() {
             <div className="flex items-center gap-2">
               <button
                 onClick={() => handleOpenAuth('register')}
-                className="font-bold text-indigo-700 dark:text-cyan-400 hover:underline"
+                className="font-semibold text-primary hover:underline"
               >
                 Crear Cuenta Gratuita
               </button>
-              <span className="text-slate-300 dark:text-slate-700">|</span>
+              <span className="text-border">|</span>
               <button
                 onClick={() => setIsDemoMode(false)}
-                className="text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white"
+                className="text-muted-foreground hover:text-foreground"
               >
                 Volver a Portada
               </button>
@@ -244,7 +275,13 @@ export default function Home() {
       )}
 
       {/* Contenido Principal */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
+      <main
+        className={`flex-1 w-full mx-auto pb-24 md:pb-10 space-y-8 ${
+          activeTab === 'routes' && (currentUser || isDemoMode)
+            ? 'max-w-[1400px] px-3 sm:px-6 lg:px-8 py-4 sm:py-6'
+            : 'max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8'
+        }`}
+      >
         
         {/* CASO 1: VISITANTE NO AUTENTICADO Y NO EN DEMO -> PORTADA HERO BIENVENIDA */}
         {!currentUser && !isDemoMode ? (
@@ -256,16 +293,18 @@ export default function Home() {
         ) : (
           /* CASO 2: USUARIO REGISTRADO / AUTENTICADO O EN MODO DEMO */
           <>
-            {/* PESTAÑA PRINCIPAL: DASHBOARD RESUMEN ESTILO COROS EVOLAB */}
+            {/* PESTAÑA PRINCIPAL: DASHBOARD RESUMEN ESTILO EVOLAB + ALLTRAILS */}
             {activeTab === 'dashboard' && (
               <CorosDashboard
                 metrics={metrics}
                 activities={activities}
                 habit={habit}
                 onNavigateTab={(tab) => setActiveTab(tab)}
+                onNavigateRoutes={handleNavigateRoutes}
                 onOpenSync={handleOpenSync}
                 onRefreshData={loadUserData}
                 onOpenNutrition={() => setIsFuelingModalOpen(true)}
+                activeTargetEvent={activeTargetEvent}
                 currentUser={currentUser}
               />
             )}
@@ -279,6 +318,7 @@ export default function Home() {
                   onCompleteWorkout={handleCompleteWorkout}
                   todayCompleted={habit.todayCompleted}
                   completedWorkoutTitle={habit.todayCompletedWorkoutTitle}
+                  activeTargetEvent={activeTargetEvent}
                 />
 
                 {/* Tarjeta de Hábitos y Recordatorio Integrada */}
@@ -299,7 +339,7 @@ export default function Home() {
 
             {/* PESTAÑA 4: RUTAS CERCA DE MÍ */}
             {activeTab === 'routes' && (
-              <div className="space-y-8">
+              <div className="space-y-6">
                 <RouteExplorer
                   initialSport={routeSport}
                   initialDistanceKm={routeDistanceKm}
@@ -313,7 +353,7 @@ export default function Home() {
               <div className="space-y-8">
                 <EventsExplorer
                   metrics={metrics}
-                  onSetTargetEvent={(ev) => setActiveTargetEvent(ev)}
+                  onSetTargetEvent={handleSetTargetEvent}
                 />
               </div>
             )}

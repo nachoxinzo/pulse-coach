@@ -1,35 +1,24 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { GeneratedRoute, OfficialTrailRoute, SportType } from '@/types';
-import { generateRealRoadLoop, DEFAULT_COORDS, XINZO_MOUNTAIN_SECTORS } from '@/lib/route-generator';
+import { generateRealRoadLoop, XINZO_MOUNTAIN_SECTORS } from '@/lib/route-generator';
 import { OFFICIAL_TRAILS_DATABASE } from '@/lib/trails-database';
-import { 
-  Compass, 
-  MapPin, 
-  Download, 
-  RefreshCw, 
-  Mountain, 
-  Clock, 
-  Navigation, 
-  Footprints, 
-  Bike, 
-  Sparkles,
-  Info,
+import {
+  MapPin,
+  Download,
+  RefreshCw,
+  Mountain,
+  Navigation,
+  Footprints,
+  Bike,
   Trees,
-  Layers,
   Route as RouteIcon,
   Database,
   Sliders,
-  CheckCircle2,
-  TrendingUp,
-  Percent,
   Radio,
-  Send,
-  Sparkle,
   Share2,
-  Smartphone,
   Flame,
   Utensils,
   Plus,
@@ -38,21 +27,26 @@ import {
   Trash2,
   Undo2,
   MousePointerClick,
-  X
+  X,
+  Bookmark,
+  Check,
+  ChevronDown,
 } from 'lucide-react';
 import type { MapClickMode } from './RouteMap';
 import { DeviceSyncModal } from './DeviceSyncModal';
 import { RouteWeatherWidget } from './RouteWeatherWidget';
 import { RouteNutritionPlannerModal } from './RouteNutritionPlannerModal';
-import { extractClimbsFromProfile, DetectedClimb } from '@/lib/climb-detector';
+import { extractClimbsFromProfile } from '@/lib/climb-detector';
 import { ClimbsPreviewSection } from './ClimbsPreviewSection';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 
-const PersonalHeatmap = dynamic(() => import('./PersonalHeatmap').then(m => m.PersonalHeatmap), {
+const PersonalHeatmap = dynamic(() => import('./PersonalHeatmap').then((m) => m.PersonalHeatmap), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-96 rounded-xl bg-slate-900 flex items-center justify-center border border-slate-800 text-white text-xs font-bold gap-2">
-      <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
-      <span>Cargando mapa de calor personal...</span>
+    <div className="w-full h-96 rounded-2xl bg-card border border-border/60 p-6 flex flex-col justify-center gap-3">
+      <Skeleton className="h-6 w-48" />
+      <Skeleton className="h-72 w-full rounded-xl" />
     </div>
   ),
 });
@@ -60,26 +54,32 @@ const PersonalHeatmap = dynamic(() => import('./PersonalHeatmap').then(m => m.Pe
 const RouteMap = dynamic(() => import('./RouteMap'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-80 sm:h-96 rounded-xl bg-slate-100 flex items-center justify-center border border-slate-200">
-      <div className="flex items-center gap-2 text-slate-500 text-sm font-medium">
-        <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
+    <div className="w-full h-[360px] sm:h-[460px] lg:h-[580px] rounded-2xl bg-muted/60 border border-border/60 p-4 flex flex-col justify-between">
+      <div className="flex justify-end gap-2">
+        <Skeleton className="h-10 w-10 rounded-full" />
+        <Skeleton className="h-10 w-24 rounded-full" />
+      </div>
+      <div className="flex items-center justify-center gap-2 text-muted-foreground text-sm font-medium">
+        <RefreshCw className="w-4 h-4 animate-spin text-primary" />
         <span>Cargando mapa interactivo...</span>
       </div>
+      <Skeleton className="h-8 w-40 rounded-full" />
     </div>
   ),
 });
 
-// Zonas de Galicia destacadas con redes de senderos y montes conocidos (Sendegal / IDEG)
 export const GALICIA_PRESETS = [
-  { id: 'gps', name: '📍 Mi GPS Actual', coords: null, desc: 'Detecta tu posición en tiempo real' },
-  { id: 'xinzo', name: 'Xinzo de Limia (A Limia)', coords: { lat: 42.0630, lng: -7.7240 }, desc: 'Red de pistas agrícolas, ribera do Limia y caminos rurales' },
-  { id: 'santiago', name: 'Santiago (Monte Pedroso & Sarela)', coords: { lat: 42.8885, lng: -8.5615 }, desc: 'Pistas forestales, sendas de ribera y desniveles de monte' },
-  { id: 'vigo_coruxo', name: 'Vigo (Parque Forestal Coruxo)', coords: { lat: 42.1895, lng: -8.7750 }, desc: 'Red de pistas de monte, cortafuegos y sendas BTT' },
-  { id: 'eume', name: 'Fragas do Eume (PR-G 125)', coords: { lat: 43.4180, lng: -8.0720 }, desc: 'Sendero balizado PR-G, bosque atlántico y pistas de ribera' },
-  { id: 'ribeira_sacra', name: 'Ribeira Sacra (Cañón do Sil)', coords: { lat: 42.4050, lng: -7.5850 }, desc: 'Senderos de montaña, viñedos escarpados y pistas de monte' },
-  { id: 'coruna_hercules', name: 'A Coruña (Senda Litoral & Monte San Pedro)', coords: { lat: 43.3710, lng: -8.4180 }, desc: 'Senda litoral atlántica de Galicia' },
-  { id: 'pontevedra_lerez', name: 'Pontevedra (Senda do Lérez)', coords: { lat: 42.4550, lng: -8.6250 }, desc: 'Sendas fluviales ciclables y monte periurbano' },
+  { id: 'gps', name: 'Mi GPS Actual', coords: null, desc: 'Detecta tu posición en tiempo real' },
+  { id: 'xinzo', name: 'Xinzo de Limia (A Limia)', coords: { lat: 42.0630, lng: -7.7240 }, desc: 'Pistas de Monte de Baronzás, ribera y caminos rurales' },
+  { id: 'santiago', name: 'Santiago (Monte Pedroso)', coords: { lat: 42.8885, lng: -8.5615 }, desc: 'Pistas forestales, sendas de ribera y monte' },
+  { id: 'vigo_coruxo', name: 'Vigo (Coruxo BTT)', coords: { lat: 42.1895, lng: -8.7750 }, desc: 'Red de pistas forestales, cortafuegos y sendas BTT' },
+  { id: 'eume', name: 'Fragas do Eume (PR-G 125)', coords: { lat: 43.4180, lng: -8.0720 }, desc: 'Bosque atlántico, sendero balizado y ribera' },
+  { id: 'ribeira_sacra', name: 'Ribeira Sacra (Sil)', coords: { lat: 42.4050, lng: -7.5850 }, desc: 'Cañón do Sil, senderos de montaña y viñedos' },
+  { id: 'coruna_hercules', name: 'A Coruña (San Pedro)', coords: { lat: 43.3710, lng: -8.4180 }, desc: 'Senda litoral atlántica y monte periurbano' },
+  { id: 'pontevedra_lerez', name: 'Pontevedra (Lérez)', coords: { lat: 42.4550, lng: -8.6250 }, desc: 'Sendas fluviales ciclables y pistas de monte' },
 ];
+
+export type ExplorerTabMode = 'loop' | 'database' | 'saved' | 'heatmap';
 
 interface RouteExplorerProps {
   initialSport?: SportType;
@@ -92,9 +92,7 @@ export function RouteExplorer({
   initialDistanceKm = 14,
   initialMode = 'loop',
 }: RouteExplorerProps) {
-  // Modo de visualización: Generador de bucle a medida vs Catálogo Oficial vs Heatmap GPS
-  const [explorerMode, setExplorerMode] = useState<'loop' | 'database' | 'heatmap'>(initialMode);
-
+  const [explorerMode, setExplorerMode] = useState<ExplorerTabMode>(initialMode);
   const [sport, setSport] = useState<SportType>(initialSport);
   const [distanceKm, setDistanceKm] = useState<number>(initialDistanceKm);
   const [manualDistanceInput, setManualDistanceInput] = useState<string>(String(initialDistanceKm));
@@ -103,29 +101,82 @@ export function RouteExplorer({
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number }>({ lat: 42.0630, lng: -7.7240 });
   const [isLocating, setIsLocating] = useState<boolean>(false);
   const [locationLabel, setLocationLabel] = useState<string>('Xinzo de Limia (Ourense)');
-  
-  // Ruta activa en el mapa
+
   const [route, setRoute] = useState<GeneratedRoute | null>(null);
   const [isCalculatingRoute, setIsCalculatingRoute] = useState<boolean>(true);
 
-  // Filtro de base de datos de senderos
   const [dbFilter, setDbFilter] = useState<'all' | 'mtb' | 'trail'>('all');
   const [selectedTrailId, setSelectedTrailId] = useState<string>(OFFICIAL_TRAILS_DATABASE[0].id);
 
-  // Estado de sincronización directa con Garmin Connect
+  // Rutas favoritas guardadas por el usuario
+  const [savedRoutes, setSavedRoutes] = useState<GeneratedRoute[]>([]);
+  const [showAllZones, setShowAllZones] = useState<boolean>(false);
+
   const [isSendingGarmin, setIsSendingGarmin] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [isSyncModalOpen, setIsSyncModalOpen] = useState<boolean>(false);
   const [isNutritionModalOpen, setIsNutritionModalOpen] = useState<boolean>(false);
   const [selectedClimbId, setSelectedClimbId] = useState<string | null>(null);
+  const [hoverCoord, setHoverCoord] = useState<[number, number] | null>(null);
+  const [hoverPointInfo, setHoverPointInfo] = useState<{ distKm: number; eleM: number } | null>(null);
 
-  // Estado de Puntos Personalizados en el Mapa (Inicio, Puntos de Paso 1..N y Meta)
-  const [clickMode, setClickMode] = useState<MapClickMode>('add_via');
+  // Edición interactiva (Navegar/Pan por defecto para evitar clics accidentales)
+  const [clickMode, setClickMode] = useState<MapClickMode>('none');
   const [customStart, setCustomStart] = useState<[number, number] | null>(null);
   const [customViaPoints, setCustomViaPoints] = useState<[number, number][]>([]);
   const [customEnd, setCustomEnd] = useState<[number, number] | null>(null);
 
-  // Manejar clic interactivo sobre el mapa
+  const officialTrailReqIdRef = useRef(0);
+
+  // Cargar rutas guardadas desde localStorage
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('pulse_saved_routes');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) setSavedRoutes(parsed);
+      }
+    } catch {
+      // Ignorar
+    }
+  }, []);
+
+  const persistSavedRoutes = (next: GeneratedRoute[]) => {
+    setSavedRoutes(next);
+    try {
+      localStorage.setItem('pulse_saved_routes', JSON.stringify(next));
+    } catch {
+      // Ignorar cuota localStorage
+    }
+  };
+
+  const isCurrentRouteSaved = Boolean(route && savedRoutes.some((r) => r.id === route.id));
+
+  const handleToggleSaveRoute = () => {
+    if (!route) return;
+    if (isCurrentRouteSaved) {
+      persistSavedRoutes(savedRoutes.filter((r) => r.id !== route.id));
+      setStatusMessage(`Ruta "${route.name}" eliminada de Favoritas.`);
+    } else {
+      const next = [route, ...savedRoutes.filter((r) => r.id !== route.id)].slice(0, 20);
+      persistSavedRoutes(next);
+      setStatusMessage(`Ruta "${route.name}" guardada en tu biblioteca de Favoritas.`);
+    }
+    setTimeout(() => setStatusMessage(''), 4000);
+  };
+
+  const handleLoadSavedRoute = (saved: GeneratedRoute) => {
+    setRoute(saved);
+    setSport(saved.sport);
+    setSelectedClimbId(null);
+    setHoverCoord(null);
+    if (saved.coordinates.length > 0) {
+      setUserLocation({ lat: saved.coordinates[0][0], lng: saved.coordinates[0][1] });
+    }
+    setStatusMessage(`Cargada ruta guardada "${saved.name}".`);
+    setTimeout(() => setStatusMessage(''), 3500);
+  };
+
   const handleMapClickPoint = (lat: number, lng: number) => {
     if (explorerMode !== 'loop') return;
     const roundedLat = Math.round(lat * 100000) / 100000;
@@ -134,13 +185,14 @@ export function RouteExplorer({
     if (clickMode === 'set_start') {
       setCustomStart([roundedLat, roundedLng]);
       setUserLocation({ lat: roundedLat, lng: roundedLng });
-      setLocationLabel(`Inicio en Mapa (${roundedLat.toFixed(4)}, ${roundedLng.toFixed(4)})`);
-      setClickMode('add_via'); // Cambiar automáticamente a añadir puntos de paso tras fijar inicio
+      setSelectedZoneId('custom');
+      setLocationLabel(`Inicio (${roundedLat.toFixed(4)}, ${roundedLng.toFixed(4)})`);
+      setClickMode('add_via');
     } else if (clickMode === 'add_via') {
       setCustomViaPoints((prev) => [...prev, [roundedLat, roundedLng]]);
     } else if (clickMode === 'set_end') {
       setCustomEnd([roundedLat, roundedLng]);
-      setClickMode('add_via');
+      setClickMode('none');
     }
   };
 
@@ -154,6 +206,8 @@ export function RouteExplorer({
     if (type === 'start') {
       setCustomStart([roundedLat, roundedLng]);
       setUserLocation({ lat: roundedLat, lng: roundedLng });
+      setSelectedZoneId('custom');
+      setLocationLabel(`Inicio (${roundedLat.toFixed(4)}, ${roundedLng.toFixed(4)})`);
     } else if (type === 'via') {
       setCustomViaPoints((prev) => prev.map((pt, idx) => (idx === index ? [roundedLat, roundedLng] : pt)));
     } else if (type === 'end') {
@@ -165,13 +219,18 @@ export function RouteExplorer({
     setCustomStart(null);
     setCustomViaPoints([]);
     setCustomEnd(null);
+    setClickMode('none');
   };
 
-  // Detección de puertos y subidas para previsualización (ClimbPro preview)
   const detectedClimbs = React.useMemo(() => {
     if (!route || !route.elevationProfile || route.elevationProfile.length < 4) return [];
     return extractClimbsFromProfile(route.elevationProfile, route.coordinates);
   }, [route]);
+
+  const highlightedClimb = React.useMemo(() => {
+    if (!selectedClimbId) return null;
+    return detectedClimbs.find((c) => c.id === selectedClimbId) || null;
+  }, [detectedClimbs, selectedClimbId]);
 
   useEffect(() => {
     if (initialSport) setSport(initialSport);
@@ -181,23 +240,29 @@ export function RouteExplorer({
     }
   }, [initialSport, initialDistanceKm]);
 
-  // Sincronizar entrada manual de distancia con debounce
+  useEffect(() => {
+    if (initialMode) {
+      setExplorerMode(initialMode);
+    }
+  }, [initialMode]);
+
+  // Debounce unificado para entrada manual y botones +/- (evita ráfagas HTTP)
   useEffect(() => {
     const parsed = parseFloat(manualDistanceInput);
     if (!isNaN(parsed) && parsed >= 3 && parsed <= 300 && parsed !== distanceKm) {
       const timer = setTimeout(() => {
         setDistanceKm(parsed);
-      }, 450);
+      }, 320);
       return () => clearTimeout(timer);
     }
   }, [manualDistanceInput, distanceKm]);
 
-  // Manejar cambio de zona de Galicia
   const handleSelectZone = (zoneId: string) => {
     setSelectedZoneId(zoneId);
     setCustomStart(null);
     setCustomViaPoints([]);
     setCustomEnd(null);
+    setSelectedClimbId(null);
     if (zoneId === 'gps') {
       handleLocateMe();
       return;
@@ -209,7 +274,6 @@ export function RouteExplorer({
     }
   };
 
-  // Geolocalización del dispositivo
   const handleLocateMe = () => {
     if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
       setIsLocating(true);
@@ -233,12 +297,14 @@ export function RouteExplorer({
     }
   };
 
-  // 1. En modo 'loop', recalcular con OSRM (incluyendo puntos de inicio, paso y final si están marcados)
+  // 1. Cálculo de ruta en bucle con AbortController real
   useEffect(() => {
     if (explorerMode !== 'loop') return;
 
-    let isCancelled = false;
+    const controller = new AbortController();
     setIsCalculatingRoute(true);
+    setSelectedClimbId(null);
+    setHoverCoord(null);
 
     generateRealRoadLoop(
       userLocation.lat,
@@ -250,35 +316,41 @@ export function RouteExplorer({
         startPoint: customStart || [userLocation.lat, userLocation.lng],
         viaPoints: customViaPoints,
         endPoint: customEnd,
-      }
-    ).then((calculatedRoute) => {
-      if (!isCancelled) {
-        setRoute(calculatedRoute);
-        setIsCalculatingRoute(false);
-      }
-    });
+      },
+      controller.signal
+    )
+      .then((calculatedRoute) => {
+        if (!controller.signal.aborted) {
+          setRoute(calculatedRoute);
+          setIsCalculatingRoute(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setIsCalculatingRoute(false);
+        }
+      });
 
     return () => {
-      isCancelled = true;
+      controller.abort();
     };
   }, [explorerMode, userLocation, distanceKm, sport, seedVariant, customStart, customViaPoints, customEnd]);
 
-  // 2. En modo 'database', cargar la ruta oficial seleccionada trazándola por caminos reales con el motor Off-Road BRouter
+  // 2. En modo 'database', cargar ruta oficial sin sobrescribir la ubicación del usuario en modo bucle
   const handleSelectOfficialTrail = async (trail: OfficialTrailRoute) => {
+    const reqId = ++officialTrailReqIdRef.current;
     setSelectedTrailId(trail.id);
-    setUserLocation({ lat: trail.startCoords[0], lng: trail.startCoords[1] });
-    setLocationLabel(trail.region);
-    setSport(trail.category);
+    setSelectedClimbId(null);
+    setHoverCoord(null);
     setIsCalculatingRoute(true);
 
-    // Asignar el corredor de monte real según la ruta oficial elegida
     const sectorSeed =
       trail.id === 'trail-mtb-furriolo'
-        ? 1 // Montes de Allariz / Furriolo (NO)
+        ? 1
         : trail.id === 'trail-run-viaplata'
-        ? 1 // Vía da Plata / Sandiás (NO)
+        ? 1
         : trail.id === 'trail-mtb-limia-antela'
-        ? 0 // Monte de Baronzás / Pidre / Antela (NE)
+        ? 0
         : 2;
 
     try {
@@ -290,6 +362,7 @@ export function RouteExplorer({
         sectorSeed
       );
 
+      if (officialTrailReqIdRef.current !== reqId) return;
       setRoute({
         ...offroadCalculated,
         id: trail.id,
@@ -297,6 +370,7 @@ export function RouteExplorer({
         sport: trail.category,
       });
     } catch {
+      if (officialTrailReqIdRef.current !== reqId) return;
       setRoute({
         id: trail.id,
         name: trail.name,
@@ -304,17 +378,18 @@ export function RouteExplorer({
         distanceKm: trail.distanceKm,
         elevationGainM: trail.elevationGainM,
         estimatedTimeMin: trail.estimatedTimeMin,
-        terrainType: `${trail.terrainBreakdown.trailPercent}% Sendero / ${trail.terrainBreakdown.trackPercent}% Pista de tierra / ${trail.terrainBreakdown.roadPercent}% Asfalto`,
+        terrainType: `${trail.terrainBreakdown.trailPercent}% Sendero · ${trail.terrainBreakdown.trackPercent}% Pista · ${trail.terrainBreakdown.roadPercent}% Asfalto`,
         coordinates: trail.coordinates,
         elevationProfile: trail.elevationProfile,
         gpxContent: trail.gpxContent,
       });
     } finally {
-      setIsCalculatingRoute(false);
+      if (officialTrailReqIdRef.current === reqId) {
+        setIsCalculatingRoute(false);
+      }
     }
   };
 
-  // Al cambiar a modo database, activar la primera ruta del filtro
   useEffect(() => {
     if (explorerMode === 'database') {
       const filtered = OFFICIAL_TRAILS_DATABASE.filter(
@@ -326,7 +401,6 @@ export function RouteExplorer({
     }
   }, [explorerMode, dbFilter]);
 
-  // Descarga del archivo .GPX para Garmin / Strava
   const handleDownloadGpx = () => {
     if (!route) return;
     const blob = new Blob([route.gpxContent], { type: 'application/gpx+xml;charset=utf-8' });
@@ -338,11 +412,10 @@ export function RouteExplorer({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setStatusMessage(`Archivo GPX guardado: "${route.name}.gpx". Listo para Strava o Garmin Express.`);
+    setStatusMessage(`Archivo GPX guardado: "${route.name}.gpx".`);
     setTimeout(() => setStatusMessage(''), 5000);
   };
 
-  // Envío DIRECTO a Garmin Connect por API Oficial
   const handleSendDirectToGarmin = async () => {
     if (!route) return;
     setIsSendingGarmin(true);
@@ -360,7 +433,7 @@ export function RouteExplorer({
       });
       const data = await res.json();
       if (data.success) {
-        setStatusMessage(`¡Trayecto "${route.name}" transferido a tu Garmin! Sincroniza la app Garmin Connect en tu móvil y lo verás en Navegación > Trayectos en tu reloj.`);
+        setStatusMessage(`Trayecto "${route.name}" transferido a Garmin Connect.`);
       } else {
         setStatusMessage(`Aviso Garmin: ${data.error || 'No se pudo crear el trayecto automático.'}`);
       }
@@ -372,8 +445,17 @@ export function RouteExplorer({
     }
   };
 
-  // Presets de distancia según deporte
-  const distancePresets = 
+  const handleProfileScrub = (clientX: number, rect: DOMRect) => {
+    if (!route || route.elevationProfile.length < 2 || route.coordinates.length === 0) return;
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+    const profIdx = Math.min(route.elevationProfile.length - 1, Math.round(ratio * (route.elevationProfile.length - 1)));
+    const pt = route.elevationProfile[profIdx];
+    const coordIdx = Math.min(route.coordinates.length - 1, Math.round(ratio * (route.coordinates.length - 1)));
+    setHoverCoord(route.coordinates[coordIdx]);
+    setHoverPointInfo({ distKm: pt.distanceKm, eleM: pt.elevationM });
+  };
+
+  const distancePresets =
     sport === 'mtb' ? [15, 25, 40, 60] :
     sport === 'cycling' ? [20, 35, 50, 80] :
     sport === 'trail' ? [8, 14, 21, 30] : [5, 8, 12, 18];
@@ -382,859 +464,880 @@ export function RouteExplorer({
     (t) => dbFilter === 'all' || t.category === dbFilter
   );
 
+  const activeMapCenter: [number, number] =
+    route && route.coordinates.length > 0 ? route.coordinates[0] : [userLocation.lat, userLocation.lng];
+
+  const activeSportDisplay = route?.sport || sport;
+  const visiblePresets = showAllZones ? GALICIA_PRESETS : GALICIA_PRESETS.slice(0, 4);
+  const isNearXinzo = Math.abs(userLocation.lat - 42.0630) < 0.08 && Math.abs(userLocation.lng - (-7.7240)) < 0.08;
+
   return (
-    <div className="space-y-6">
-      
-      {/* Cabecera Principal */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/90 pb-4">
+    <div className="space-y-5">
+      {/* Cabecera estilo AllTrails: Título limpio + Selector segmentado de modo */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200 flex items-center gap-1.5">
-              <Trees className="w-3.5 h-3.5 text-emerald-600" />
-              Base de Datos de Senderos & Circuitos BTT
-            </span>
-            <span className="text-xs text-slate-500 font-medium">Sendegal (PR-G), Centros BTT & OSM</span>
+          <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+            <Trees className="w-4 h-4" />
+            <span>Rutas Off-Road, Senderos PR-G &amp; Circuitos BTT</span>
           </div>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight mt-1">Explorador de Rutas y Senderos</h2>
-          <p className="text-xs sm:text-sm text-slate-500">
-            Encuentra o genera recorridos para Mountain Bike (MTB), Trail Running y fondo, siguiendo siempre caminos de monte reales.
-          </p>
+          <h2 className="text-2xl sm:text-3xl font-bold text-foreground tracking-tight mt-0.5">
+            Explorar Rutas
+          </h2>
         </div>
 
-        {/* Interruptor de Modo: Generador Circular vs Base de Datos vs Heatmap GPS */}
-        <div className="flex flex-wrap items-center p-1 bg-slate-100 rounded-xl border border-slate-200 self-start sm:self-auto gap-1">
+        {/* Selector de Modo en Píldora */}
+        <div className="flex flex-wrap items-center p-1 bg-muted/80 rounded-full border border-border/60 gap-1 self-start md:self-auto">
           <button
+            type="button"
             onClick={() => setExplorerMode('loop')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all min-h-[38px] ${
               explorerMode === 'loop'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
-            <span>Generar en Bucle</span>
+            <span>Generador</span>
           </button>
           <button
+            type="button"
             onClick={() => setExplorerMode('database')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all min-h-[38px] ${
               explorerMode === 'database'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             <Database className="w-3.5 h-3.5" />
-            <span>Base Oficial ({OFFICIAL_TRAILS_DATABASE.length})</span>
+            <span>Senderos ({OFFICIAL_TRAILS_DATABASE.length})</span>
           </button>
           <button
-            onClick={() => setExplorerMode('heatmap')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              explorerMode === 'heatmap'
-                ? 'bg-cyan-500 text-slate-950 shadow-xs font-black'
-                : 'text-slate-600 hover:text-slate-900'
+            type="button"
+            onClick={() => setExplorerMode('saved')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all min-h-[38px] ${
+              explorerMode === 'saved'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Flame className="w-3.5 h-3.5 text-cyan-500 fill-cyan-500/20" />
-            <span>Mi Heatmap GPS</span>
+            <Bookmark className="w-3.5 h-3.5" />
+            <span>Favoritas ({savedRoutes.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setExplorerMode('heatmap')}
+            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold transition-all min-h-[38px] ${
+              explorerMode === 'heatmap'
+                ? 'bg-primary text-primary-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>Heatmap</span>
           </button>
         </div>
       </div>
 
-      {/* Banner de Feedback / Estado de sincronización con Garmin */}
+      {/* Banner de Feedback */}
       {statusMessage && (
-        <div className="p-3.5 rounded-xl bg-slate-900 text-white text-xs font-medium flex items-center justify-between gap-3 shadow-lg animate-in fade-in duration-200">
+        <div className="p-3.5 rounded-2xl bg-foreground text-background text-xs font-medium flex items-center justify-between gap-3 shadow-md">
           <div className="flex items-center gap-2.5">
-            <Radio className="w-4 h-4 text-sky-400 shrink-0 animate-pulse" />
+            <Radio className="w-4 h-4 text-primary shrink-0 animate-pulse" />
             <span>{statusMessage}</span>
           </div>
           <button
+            type="button"
             onClick={() => setStatusMessage('')}
-            className="text-[11px] text-slate-400 hover:text-white underline underline-offset-2 shrink-0"
+            className="text-xs opacity-75 hover:opacity-100 underline underline-offset-2 shrink-0"
           >
             Cerrar
           </button>
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* VISTA 1: MODO GENERADOR EN BUCLE SEGÚN DISTANCIA OBJETIVO */}
-      {/* ============================================================== */}
-      {explorerMode === 'loop' && (
-        <>
-          {/* Selector de Zonas de Inicio */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200/90 shadow-[0_1px_3px_0_rgba(15,23,42,0.03)] space-y-3">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-                Punto de Partida del Bucle
-              </label>
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-500 font-medium">{locationLabel}</span>
-                <button
-                  onClick={handleLocateMe}
-                  disabled={isLocating}
-                  className="px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-all flex items-center gap-1"
-                >
-                  <Navigation className={`w-3 h-3 ${isLocating ? 'animate-spin text-emerald-600' : ''}`} />
-                  <span>GPS</span>
-                </button>
-              </div>
-            </div>
+      {/* Modo Heatmap */}
+      {explorerMode === 'heatmap' && <PersonalHeatmap />}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-              {GALICIA_PRESETS.slice(0, 4).map((preset) => {
-                const isSelected = selectedZoneId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    onClick={() => handleSelectZone(preset.id)}
-                    className={`text-left p-2.5 rounded-xl border transition-all text-xs touch-target ${
-                      isSelected
-                        ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200/80'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center justify-between">
-                      <span>{preset.name}</span>
-                    </div>
-                    <p className={`text-[10px] mt-0.5 line-clamp-1 ${isSelected ? 'text-slate-300' : 'text-slate-500'}`}>
-                      {preset.desc}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Selector de Deporte: MTB, Trail, Carretera, Running */}
-          <div className="bg-white p-5 rounded-xl border border-slate-200/90 shadow-[0_1px_3px_0_rgba(15,23,42,0.03)] space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                  Modalidad de Terreno
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  
-                  {/* Botón MTB / BTT */}
-                  <button
-                    onClick={() => { setSport('mtb'); setDistanceKm(25); setManualDistanceInput('25'); }}
-                    className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-all touch-target ${
-                      sport === 'mtb'
-                        ? 'bg-orange-600 text-white shadow-xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'
-                    }`}
-                  >
-                    <Bike className="w-4 h-4 stroke-[2.2]" />
-                    <span>Mountain Bike (MTB/BTT)</span>
-                  </button>
-
-                  {/* Botón Trail Running */}
-                  <button
-                    onClick={() => { setSport('trail'); setDistanceKm(14); setManualDistanceInput('14'); }}
-                    className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-all touch-target ${
-                      sport === 'trail'
-                        ? 'bg-emerald-700 text-white shadow-xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'
-                    }`}
-                  >
-                    <Mountain className="w-4 h-4 stroke-[2.2]" />
-                    <span>Trail Running (Monte)</span>
-                  </button>
-
-                  {/* Botón Ciclismo Carretera / Gravel */}
-                  <button
-                    onClick={() => { setSport('cycling'); setDistanceKm(35); setManualDistanceInput('35'); }}
-                    className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-all touch-target ${
-                      sport === 'cycling'
-                        ? 'bg-sky-600 text-white shadow-xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'
-                    }`}
-                  >
-                    <Bike className="w-4 h-4 stroke-[2.2]" />
-                    <span>Ciclismo / Gravel</span>
-                  </button>
-
-                  {/* Botón Running Asfalto */}
-                  <button
-                    onClick={() => { setSport('running'); setDistanceKm(8); setManualDistanceInput('8'); }}
-                    className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg text-xs font-bold transition-all touch-target ${
-                      sport === 'running'
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'
-                    }`}
-                  >
-                    <Footprints className="w-4 h-4 stroke-[2.2]" />
-                    <span>Running Asfalto</span>
-                  </button>
-
-                </div>
-
-                {/* Badge de Prioridad de Terreno Inteligente */}
-                <div className="mt-3 flex items-center gap-2">
-                  {sport === 'mtb' && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-orange-50 text-orange-800 border border-orange-200">
-                      <Trees className="w-3.5 h-3.5 text-orange-600" />
-                      <span>Prioridad Activa: Pistas de Monte, Senderos Forestales y Desniveles de Sierra</span>
-                    </span>
-                  )}
-                  {sport === 'trail' && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                      <Mountain className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Prioridad Activa: Senderos de Tierra, Calzadas Tradicionales y Desnivel de Monte</span>
-                    </span>
-                  )}
-                  {sport === 'cycling' && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-sky-50 text-sky-800 border border-sky-200">
-                      <Bike className="w-3.5 h-3.5 text-sky-600" />
-                      <span>Prioridad Activa: Carreteras Comarcales Secundarias (OU-XXXX) de Tráfico Mínimo (Evita A-52 / N-525)</span>
-                    </span>
-                  )}
-                  {sport === 'running' && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
-                      <Footprints className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>Prioridad Activa: Aceras Seguras, Paseo Fluvial y Perímetros sin Tráfico</span>
-                    </span>
-                  )}
-                </div>
-
-                {/* Selector de Macizos de Montaña para MTB y Trail */}
-                {(sport === 'mtb' || sport === 'trail') && selectedZoneId === 'xinzo' && (
-                  <div className="mt-3 pt-3 border-t border-slate-100 space-y-2">
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Macizo / Sierra de Monte Priorizada:
-                    </label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {XINZO_MOUNTAIN_SECTORS.map((sector, sIdx) => {
-                        const isCurrentSector = (seedVariant % XINZO_MOUNTAIN_SECTORS.length) === sIdx;
-                        return (
-                          <button
-                            key={sector.id}
-                            type="button"
-                            onClick={() => setSeedVariant(sIdx)}
-                            className={`p-2.5 rounded-lg border text-left transition-all ${
-                              isCurrentSector
-                                ? 'bg-orange-50/90 border-orange-500 ring-2 ring-orange-200 text-orange-950 shadow-xs'
-                                : 'bg-slate-50/70 hover:bg-slate-100 border-slate-200 text-slate-700'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between mb-0.5">
-                              <span className="font-extrabold text-xs flex items-center gap-1.5">
-                                <Mountain className={`w-3.5 h-3.5 ${isCurrentSector ? 'text-orange-600' : 'text-slate-400'}`} />
-                                {sector.shortName}
-                              </span>
-                              {isCurrentSector && (
-                                <span className="text-[10px] font-black uppercase px-1.5 py-0.2 rounded bg-orange-600 text-white">
-                                  Activo
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[10px] text-slate-500 line-clamp-1">
-                              {sector.description}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Botón Otra Dirección */}
-              <button
-                onClick={() => setSeedVariant((v) => v + 1)}
-                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-indigo-700 text-xs font-bold transition-all touch-target self-start sm:self-end"
-              >
-                <RefreshCw className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Generar Otra Dirección</span>
-              </button>
-            </div>
-
-            {/* Selector y Ajuste Manual de Distancia */}
-            <div className="pt-2 border-t border-slate-100 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Distancia Objetivo: <span className="text-slate-900 font-extrabold tabular-nums">{distanceKm} km</span>
-                </label>
-                <span className="text-[11px] text-slate-500 font-medium">
-                  Elige un acceso rápido o escribe tu distancia personalizada
-                </span>
-              </div>
-
-              {/* Botones de Acceso Rápido (Presets) */}
-              <div className="flex items-center gap-2">
-                {distancePresets.map((kms) => (
-                  <button
-                    key={kms}
-                    onClick={() => {
-                      setDistanceKm(kms);
-                      setManualDistanceInput(String(kms));
-                    }}
-                    className={`flex-1 py-2 px-1 rounded-lg text-xs font-bold transition-all text-center touch-target ${
-                      distanceKm === kms
-                        ? 'bg-slate-900 text-white shadow-xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/80'
-                    }`}
-                  >
-                    {kms} km
-                  </button>
-                ))}
-              </div>
-
-              {/* Campo para Establecer Distancia Manualmente */}
-              <div className="flex items-center justify-between gap-2 p-2.5 bg-slate-50/90 rounded-xl border border-slate-200">
-                <div className="flex items-center gap-1.5 pl-1">
-                  <span className="text-xs font-bold text-slate-800">
-                    Distancia manual personalizada:
-                  </span>
-                  <span className="text-[10px] text-slate-500 hidden sm:inline">
-                    (teclea cualquier valor entre 3 y 300 km)
-                  </span>
-                </div>
-                
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const step = sport === 'cycling' ? 5 : 2;
-                      const next = Math.max(3, distanceKm - step);
-                      setDistanceKm(next);
-                      setManualDistanceInput(String(next));
-                    }}
-                    className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-sm transition-all shadow-xs active:scale-95 touch-target"
-                    title={`Restar ${sport === 'cycling' ? 5 : 2} km`}
-                  >
-                    <Minus className="w-4 h-4" />
-                  </button>
-
-                  <div className="relative flex items-center">
-                    <input
-                      type="number"
-                      min={3}
-                      max={300}
-                      step={1}
-                      value={manualDistanceInput}
-                      onChange={(e) => {
-                        setManualDistanceInput(e.target.value);
-                      }}
-                      className="w-20 px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-center font-black text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500 tabular-nums shadow-xs pr-7"
-                      placeholder="Km"
-                    />
-                    <span className="absolute right-2 text-xs font-bold text-slate-400 pointer-events-none">
-                      km
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const step = sport === 'cycling' ? 5 : 2;
-                      const next = Math.min(300, distanceKm + step);
-                      setDistanceKm(next);
-                      setManualDistanceInput(String(next));
-                    }}
-                    className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-sm transition-all shadow-xs active:scale-95 touch-target"
-                    title={`Sumar ${sport === 'cycling' ? 5 : 2} km`}
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-
-      {/* ============================================================== */}
-      {/* VISTA 2: MODO BASE DE DATOS DE SENDEROS OFICIALES Y BTT */}
-      {/* ============================================================== */}
-      {explorerMode === 'database' && (
-        <div className="bg-white p-5 rounded-xl border border-slate-200/90 shadow-[0_1px_3px_0_rgba(15,23,42,0.03)] space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <Database className="w-4 h-4 text-emerald-600" />
-                Senderos Homologados (PR-G) y Rutas BTT de Galicia
-              </h3>
-              <p className="text-xs text-slate-500">
-                Selecciona una ruta de la base de datos oficial para cargar su trazado real, ver su desglose de firme y descargar su GPX.
-              </p>
-            </div>
-
-            {/* Filtro categoría */}
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setDbFilter('all')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                  dbFilter === 'all'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                Todas ({OFFICIAL_TRAILS_DATABASE.length})
-              </button>
-              <button
-                onClick={() => setDbFilter('mtb')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
-                  dbFilter === 'mtb'
-                    ? 'bg-orange-600 text-white'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                <Bike className="w-3.5 h-3.5" />
-                <span>BTT / MTB</span>
-              </button>
-              <button
-                onClick={() => setDbFilter('trail')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
-                  dbFilter === 'trail'
-                    ? 'bg-emerald-700 text-white'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                <Mountain className="w-3.5 h-3.5" />
-                <span>Trail Running</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Grid de Rutas Oficiales */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 pt-2">
-            {filteredTrails.map((trail) => {
-              const isSelected = selectedTrailId === trail.id;
-              const isMtb = trail.category === 'mtb';
-
-              return (
-                <div
-                  key={trail.id}
-                  onClick={() => handleSelectOfficialTrail(trail)}
-                  className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
-                    isSelected
-                      ? 'bg-emerald-50/50 border-emerald-500 shadow-sm ring-2 ring-emerald-200'
-                      : 'bg-slate-50/60 hover:bg-white border-slate-200/90 hover:border-slate-300'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-md border ${
-                        isMtb 
-                          ? 'bg-orange-100 text-orange-800 border-orange-200' 
-                          : 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                      }`}>
-                        {trail.codePRG || (isMtb ? 'BTT Oficial' : 'Trail')}
-                      </span>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-700">
-                        {trail.difficulty}
-                      </span>
-                    </div>
-
-                    <h4 className="text-sm font-bold text-slate-900 leading-snug">{trail.name}</h4>
-                    <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{trail.description}</p>
-                  </div>
-
-                  <div className="mt-4 pt-3 border-t border-slate-200/70 space-y-2">
-                    {/* Métricas clave */}
-                    <div className="flex items-center justify-between text-xs tabular-nums font-bold text-slate-800">
-                      <span>{trail.distanceKm} km</span>
-                      <span className="text-emerald-700">+{trail.elevationGainM} m</span>
-                      <span className="text-slate-500">{trail.estimatedTimeMin} min</span>
-                    </div>
-
-                    {/* Desglose de Firme */}
-                    <div className="w-full bg-slate-200 rounded-full h-2 flex overflow-hidden">
-                      <div 
-                        style={{ width: `${trail.terrainBreakdown.trailPercent}%` }} 
-                        className="bg-emerald-600 h-full" 
-                        title={`Sendero: ${trail.terrainBreakdown.trailPercent}%`} 
-                      />
-                      <div 
-                        style={{ width: `${trail.terrainBreakdown.trackPercent}%` }} 
-                        className="bg-amber-500 h-full" 
-                        title={`Pista de tierra: ${trail.terrainBreakdown.trackPercent}%`} 
-                      />
-                      <div 
-                        style={{ width: `${trail.terrainBreakdown.roadPercent}%` }} 
-                        className="bg-slate-400 h-full" 
-                        title={`Asfalto: ${trail.terrainBreakdown.roadPercent}%`} 
-                      />
-                    </div>
-                    <div className="flex justify-between text-[10px] text-slate-500">
-                      <span>{trail.terrainBreakdown.trailPercent}% Sendero</span>
-                      <span>{trail.terrainBreakdown.trackPercent}% Pista</span>
-                      <span>{trail.terrainBreakdown.roadPercent}% Asfalto</span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ============================================================== */}
-      {/* VISTA 3: MODO HEATMAP PERSONAL GPS */}
-      {/* ============================================================== */}
-      {explorerMode === 'heatmap' && (
-        <PersonalHeatmap />
-      )}
-
-      {/* ============================================================== */}
-      {/* VISOR DE MAPA Y PERFIL DE ELEVACIÓN (PARA LOOP Y DATABASE) */}
-      {/* ============================================================== */}
+      {/* Modo Mapa Primero + Controles Lateral/Inferior */}
       {explorerMode !== 'heatmap' && (
-        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_0_rgba(15,23,42,0.03)] overflow-hidden">
-        
-        {/* Métricas Resumen */}
-        <div className="p-4 sm:p-5 border-b border-slate-100 bg-slate-50 flex flex-wrap items-center justify-between gap-4">
-          {isCalculatingRoute || !route ? (
-            <div className="flex items-center gap-2.5 text-xs text-indigo-700 font-bold py-2">
-              <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
-              <span>Conectando con la base de datos y buscando caminos reales...</span>
+        <div className="grid grid-cols-1 lg:grid-cols-[430px_1fr] gap-5 items-start">
+          {/* COLUMNA DE MAPA (Arriba en móvil, Derecha sticky en Desktop) */}
+          <div className="order-1 lg:order-2 lg:sticky lg:top-20 space-y-4">
+            <div className="relative bg-card rounded-2xl border border-border/60 p-2 shadow-sm">
+              <RouteMap
+                coordinates={route ? route.coordinates : []}
+                center={activeMapCenter}
+                sport={activeSportDisplay}
+                customStart={explorerMode === 'loop' ? customStart || [userLocation.lat, userLocation.lng] : activeMapCenter}
+                customViaPoints={explorerMode === 'loop' ? customViaPoints : []}
+                customEnd={explorerMode === 'loop' ? customEnd : null}
+                clickMode={explorerMode === 'loop' ? clickMode : 'none'}
+                onMapClickPoint={handleMapClickPoint}
+                onRemoveViaPoint={handleRemoveViaPoint}
+                onMoveWaypoint={handleMoveWaypoint}
+                highlightedClimb={highlightedClimb}
+                hoverCoord={hoverCoord}
+              />
+
+              {isCalculatingRoute && (
+                <div className="absolute inset-4 z-30 bg-background/60 backdrop-blur-xs flex items-center justify-center rounded-2xl pointer-events-none">
+                  <div className="bg-card text-foreground border border-border/60 px-4 py-2.5 rounded-full text-xs font-semibold shadow-lg flex items-center gap-2">
+                    <RefreshCw className="w-4 h-4 animate-spin text-primary" />
+                    <span>Buscando pistas y senderos reales...</span>
+                  </div>
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-8">
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Distancia Real</p>
-                <p className="text-xl font-black text-slate-900 tabular-nums">{route.distanceKm} <span className="text-xs font-normal text-slate-500">km</span></p>
-              </div>
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Desnivel Acumulado</p>
-                <p className="text-xl font-black text-slate-900 tabular-nums">+{route.elevationGainM} <span className="text-xs font-normal text-slate-500">m</span></p>
-              </div>
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Tiempo Estimado</p>
-                <p className="text-xl font-black text-slate-900 tabular-nums">{route.estimatedTimeMin} <span className="text-xs font-normal text-slate-500">min</span></p>
-              </div>
-              <div>
-                <p className="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Tipo de Superficie</p>
-                <p className="text-xs font-bold text-slate-800 line-clamp-1">{route.terrainType}</p>
-              </div>
-            </div>
-          )}
 
-          {/* Botones de Acción Directa: Móvil (COROS / iGPSPORT), Garmin & GPX */}
-          {route && (
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                onClick={() => setIsSyncModalOpen(true)}
-                disabled={isCalculatingRoute}
-                className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-all active:scale-[0.98] touch-target shrink-0 disabled:opacity-50"
-                title="Abrir directamente en la app de COROS o iGPSPORT desde el móvil"
-              >
-                <Share2 className="w-4 h-4 stroke-[2.2]" />
-                <span>Enviar a COROS / iGPSPORT</span>
-              </button>
-
-              <button
-                onClick={() => setIsNutritionModalOpen(true)}
-                disabled={isCalculatingRoute}
-                className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs transition-all active:scale-[0.98] touch-target shrink-0 disabled:opacity-50"
-                title="Planificar cuándo harás la ruta, consultar la meteo prevista y enviarla a Garmin con avisos de comida y agua"
-              >
-                <Utensils className="w-4 h-4 stroke-[2.2]" />
-                <span>Nutrición en Garmin Edge</span>
-              </button>
-
-              <button
-                onClick={handleSendDirectToGarmin}
-                disabled={isCalculatingRoute || isSendingGarmin}
-                className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-xs transition-all active:scale-[0.98] touch-target shrink-0 disabled:opacity-50"
-                title="Sincroniza inalámbricamente el track con tu reloj Garmin Connect"
-              >
-                {isSendingGarmin ? (
-                  <RefreshCw className="w-4 h-4 animate-spin text-white" />
+            {/* Tarjeta de Ruta Activa + Acciones AllTrails */}
+            <div className="bg-card rounded-2xl border border-border/60 shadow-sm overflow-hidden">
+              <div className="p-4 sm:p-5 space-y-4">
+                {isCalculatingRoute || !route ? (
+                  <div className="space-y-3">
+                    <Skeleton className="h-5 w-2/3" />
+                    <div className="grid grid-cols-3 gap-3">
+                      <Skeleton className="h-12 rounded-xl" />
+                      <Skeleton className="h-12 rounded-xl" />
+                      <Skeleton className="h-12 rounded-xl" />
+                    </div>
+                  </div>
                 ) : (
-                  <Radio className="w-4 h-4 stroke-[2.2]" />
-                )}
-                <span>{isSendingGarmin ? 'Enviando a Garmin...' : 'Garmin Connect'}</span>
-              </button>
+                  <>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-secondary text-primary border border-primary/20">
+                            {activeSportDisplay === 'mtb'
+                              ? 'MTB / BTT'
+                              : activeSportDisplay === 'trail'
+                              ? 'Trail Running'
+                              : activeSportDisplay === 'cycling'
+                              ? 'Carretera / Gravel'
+                              : 'Running'}
+                          </span>
+                          <span className="text-xs text-muted-foreground font-medium">
+                            {route.terrainType}
+                          </span>
+                        </div>
+                        <h3 className="text-lg font-bold text-foreground tracking-tight flex items-center gap-2">
+                          <RouteIcon className="w-4 h-4 text-primary shrink-0" />
+                          <span>{route.name}</span>
+                        </h3>
+                      </div>
 
-              <button
-                onClick={handleDownloadGpx}
-                disabled={isCalculatingRoute}
-                className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-xs transition-all active:scale-[0.98] touch-target shrink-0 disabled:opacity-50"
-                title="Descarga el archivo .GPX 1.1 para Strava o importación manual"
-              >
-                <Download className="w-4 h-4 stroke-[2.2]" />
-                <span>Descargar GPX</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Indicador de Firme / Base de Datos */}
-        <div className="px-4 py-2 bg-emerald-50/70 border-b border-emerald-100 flex items-center justify-between text-xs">
-          <div className="flex items-center gap-2 text-emerald-950 font-semibold">
-            <RouteIcon className="w-4 h-4 text-emerald-700" />
-            <span>{route?.name || 'Ruta seleccionada'}</span>
-          </div>
-          <span className="text-[10px] uppercase font-bold text-emerald-800 bg-white px-2.5 py-0.5 rounded-md border border-emerald-200">
-            {sport === 'mtb' ? 'Modo BTT / MTB' : sport === 'trail' ? 'Modo Trail Running' : sport === 'cycling' ? 'Modo Ciclismo Carretera' : 'Vía Activa'}
-          </span>
-        </div>
-
-        {/* Widget Meteorológico y Viento en Tiempo Real */}
-        <div className="p-4 pb-0">
-          <RouteWeatherWidget
-            lat={userLocation.lat}
-            lng={userLocation.lng}
-            locationName={locationLabel}
-            sport={sport}
-          />
-        </div>
-
-        {/* Barra Interactiva de Puntos de Inicio, Paso y Meta en el Mapa */}
-        {explorerMode === 'loop' && (
-          <div className="px-4 pt-4">
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/90 space-y-3">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-                <div>
-                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                    <MousePointerClick className="w-4 h-4 text-orange-600" />
-                    Diseña tu Ruta Tocando el Mapa (Inicio, Puntos de Paso y Meta)
-                  </span>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Marca por qué montes, pueblos o cruces quieres pasar; la app trazará el camino respetando tus puntos y ajustándolo a <strong>{distanceKm} km</strong>.
-                  </p>
-                </div>
-
-                {/* Botones de Modo de Clic en el Mapa */}
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setClickMode(clickMode === 'set_start' ? 'none' : 'set_start')}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all touch-target ${
-                      clickMode === 'set_start'
-                        ? 'bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-200'
-                        : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-                    }`}
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-emerald-500" />
-                    <span>Marcar Inicio</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setClickMode(clickMode === 'add_via' ? 'none' : 'add_via')}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all touch-target ${
-                      clickMode === 'add_via'
-                        ? 'bg-orange-600 text-white shadow-xs ring-2 ring-orange-200'
-                        : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-                    }`}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Añadir Punto de Paso ({customViaPoints.length})</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setClickMode(clickMode === 'set_end' ? 'none' : 'set_end')}
-                    className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all touch-target ${
-                      clickMode === 'set_end'
-                        ? 'bg-red-600 text-white shadow-xs ring-2 ring-red-200'
-                        : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-                    }`}
-                  >
-                    <Flag className="w-3.5 h-3.5 text-red-500" />
-                    <span>{customEnd ? 'Cambiar Final' : 'Marcar Final Distinto'}</span>
-                  </button>
-
-                  {customEnd && (
-                    <button
-                      type="button"
-                      onClick={() => setCustomEnd(null)}
-                      className="flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-all touch-target"
-                      title="Volver al punto de salida (Ruta Circular)"
-                    >
-                      <RefreshCw className="w-3 h-3" />
-                      <span>Hacer Circular (Meta = Inicio)</span>
-                    </button>
-                  )}
-
-                  {customViaPoints.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setCustomViaPoints((prev) => prev.slice(0, -1))}
-                      className="flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 transition-all touch-target"
-                      title="Quitar el último punto de paso añadido"
-                    >
-                      <Undo2 className="w-3.5 h-3.5" />
-                      <span>Deshacer</span>
-                    </button>
-                  )}
-
-                  {(customViaPoints.length > 0 || customEnd || customStart) && (
-                    <button
-                      type="button"
-                      onClick={handleClearCustomWaypoints}
-                      className="flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 transition-all touch-target"
-                      title="Borrar todos los puntos marcados y volver al bucle automático"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Limpiar Puntos</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Resumen visual de la secuencia de puntos activos */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/70 text-[11px]">
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white font-bold">
-                  INI: {customStart ? `${customStart[0].toFixed(3)}, ${customStart[1].toFixed(3)}` : 'Salida Actual'}
-                </span>
-
-                {customViaPoints.map((pt, idx) => (
-                  <React.Fragment key={`via-badge-${idx}`}>
-                    <span className="text-slate-400 font-bold">→</span>
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-100 text-orange-900 border border-orange-300 font-bold">
-                      <span>Paso #{idx + 1}</span>
                       <button
                         type="button"
-                        onClick={() => handleRemoveViaPoint(idx)}
-                        className="hover:text-red-600 ml-0.5"
-                        title="Eliminar este punto de paso"
+                        onClick={handleToggleSaveRoute}
+                        title={isCurrentRouteSaved ? 'Quitar de Favoritas' : 'Guardar en Favoritas'}
+                        className={`shrink-0 h-10 px-3.5 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-95 ${
+                          isCurrentRouteSaved
+                            ? 'bg-primary text-primary-foreground border-primary'
+                            : 'bg-background hover:bg-accent text-foreground border-border/70'
+                        }`}
                       >
-                        <X className="w-3 h-3" />
+                        <Bookmark className={`w-4 h-4 ${isCurrentRouteSaved ? 'fill-current' : ''}`} />
+                        <span>{isCurrentRouteSaved ? 'Guardada' : 'Guardar'}</span>
                       </button>
+                    </div>
+
+                    {/* KPIs Tabulares */}
+                    <div className="grid grid-cols-3 gap-3 p-3 rounded-xl bg-muted/50 border border-border/50">
+                      <div>
+                        <span className="text-[11px] font-medium text-muted-foreground block">Distancia</span>
+                        <span className="text-lg sm:text-xl font-bold text-foreground tabular-nums">
+                          {route.distanceKm} <span className="text-xs font-medium text-muted-foreground">km</span>
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-medium text-muted-foreground block">Desnivel +</span>
+                        <span className="text-lg sm:text-xl font-bold text-primary tabular-nums">
+                          +{route.elevationGainM} <span className="text-xs font-medium text-muted-foreground">m</span>
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-medium text-muted-foreground block">Tiempo est.</span>
+                        <span className="text-lg sm:text-xl font-bold text-foreground tabular-nums">
+                          {route.estimatedTimeMin} <span className="text-xs font-medium text-muted-foreground">min</span>
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Botones de Acción (máximo énfasis en acciones clave) */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        onClick={handleSendDirectToGarmin}
+                        disabled={isCalculatingRoute || isSendingGarmin}
+                        size="pill"
+                        className="text-xs"
+                      >
+                        {isSendingGarmin ? (
+                          <RefreshCw className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Radio className="w-4 h-4" />
+                        )}
+                        <span>{isSendingGarmin ? 'Enviando...' : 'Enviar a Garmin'}</span>
+                      </Button>
+
+                      <Button
+                        variant="secondary"
+                        size="pill"
+                        onClick={() => setIsSyncModalOpen(true)}
+                        disabled={isCalculatingRoute}
+                        className="text-xs"
+                      >
+                        <Share2 className="w-4 h-4" />
+                        <span>COROS / iGPSPORT</span>
+                      </Button>
+
+                      <Button
+                        variant="outline"
+                        size="pill"
+                        onClick={() => setIsNutritionModalOpen(true)}
+                        disabled={isCalculatingRoute}
+                        className="text-xs"
+                      >
+                        <Utensils className="w-4 h-4 text-amber-600" />
+                        <span>Nutrición</span>
+                      </Button>
+
+                      <Button
+                        variant="outline"
+                        size="pill"
+                        onClick={handleDownloadGpx}
+                        disabled={isCalculatingRoute}
+                        className="text-xs"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>GPX</span>
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              {/* Perfil Altimétrico Interactivo Sincronizado con el Mapa */}
+              {route && route.elevationProfile.length > 1 && (
+                <div className="px-4 sm:px-5 pb-4 pt-3 border-t border-border/60 bg-muted/20">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                      <Mountain className="w-3.5 h-3.5 text-primary" />
+                      Perfil de Elevación
                     </span>
-                  </React.Fragment>
-                ))}
+                    <span className="text-xs text-muted-foreground font-medium tabular-nums">
+                      {hoverPointInfo
+                        ? `Km ${hoverPointInfo.distKm} · ${hoverPointInfo.eleM} m`
+                        : `Mín ${Math.min(...route.elevationProfile.map((p) => p.elevationM))}m · Máx ${Math.max(...route.elevationProfile.map((p) => p.elevationM))}m`}
+                    </span>
+                  </div>
 
-                <span className="text-slate-400 font-bold">→</span>
-                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold ${
-                  customEnd
-                    ? 'bg-red-600 text-white'
-                    : 'bg-slate-800 text-white'
-                }`}>
-                  {customEnd
-                    ? `FIN: Meta (${customEnd[0].toFixed(3)}, ${customEnd[1].toFixed(3)})`
-                    : 'FIN: Vuelta al Inicio (Circular)'}
-                </span>
-
-                <span className="ml-auto text-[10px] font-bold text-slate-500">
-                  {customViaPoints.length === 0 && !customEnd
-                    ? 'Toca en cualquier monte o pista del mapa para forzar el paso por ahí'
-                    : 'Puedes arrastrar los marcadores en el mapa para afinar el trazado'}
-                </span>
-              </div>
+                  <div
+                    className="h-24 w-full relative flex items-end cursor-crosshair select-none touch-none"
+                    onMouseMove={(e) => handleProfileScrub(e.clientX, e.currentTarget.getBoundingClientRect())}
+                    onTouchMove={(e) => {
+                      if (e.touches[0]) {
+                        handleProfileScrub(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      setHoverCoord(null);
+                      setHoverPointInfo(null);
+                    }}
+                  >
+                    <svg className="w-full h-full overflow-visible" preserveAspectRatio="none" viewBox="0 0 100 40">
+                      <defs>
+                        <linearGradient id="eleGradAllTrails" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.38" />
+                          <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.02" />
+                        </linearGradient>
+                      </defs>
+                      <polygon
+                        fill="url(#eleGradAllTrails)"
+                        points={`0,40 ${route.elevationProfile
+                          .map((p, idx) => {
+                            const x = (idx / (route.elevationProfile.length - 1)) * 100;
+                            const minEle = Math.min(...route.elevationProfile.map((pt) => pt.elevationM));
+                            const maxEle = Math.max(...route.elevationProfile.map((pt) => pt.elevationM));
+                            const range = Math.max(20, maxEle - minEle);
+                            const y = 35 - ((p.elevationM - minEle) / range) * 26;
+                            return `${x},${Math.max(5, Math.min(38, y))}`;
+                          })
+                          .join(' ')} 100,40`}
+                      />
+                      <polyline
+                        fill="none"
+                        stroke="var(--primary)"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        points={route.elevationProfile
+                          .map((p, idx) => {
+                            const x = (idx / (route.elevationProfile.length - 1)) * 100;
+                            const minEle = Math.min(...route.elevationProfile.map((pt) => pt.elevationM));
+                            const maxEle = Math.max(...route.elevationProfile.map((pt) => pt.elevationM));
+                            const range = Math.max(20, maxEle - minEle);
+                            const y = 35 - ((p.elevationM - minEle) / range) * 26;
+                            return `${x},${Math.max(5, Math.min(38, y))}`;
+                          })
+                          .join(' ')}
+                      />
+                    </svg>
+                  </div>
+                  <div className="flex justify-between text-[11px] text-muted-foreground font-medium mt-1 tabular-nums">
+                    <span>0 km</span>
+                    <span>{(route.distanceKm / 2).toFixed(1)} km</span>
+                    <span>{route.distanceKm} km</span>
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        )}
 
-        {/* Mapa Leaflet Multi-capa con Overlay Waymarked Trails */}
-        <div className="p-4 relative">
-          <RouteMap
-            coordinates={route ? route.coordinates : []}
-            center={[userLocation.lat, userLocation.lng]}
-            sport={sport}
-            customStart={customStart || [userLocation.lat, userLocation.lng]}
-            customViaPoints={explorerMode === 'loop' ? customViaPoints : []}
-            customEnd={explorerMode === 'loop' ? customEnd : null}
-            clickMode={explorerMode === 'loop' ? clickMode : 'none'}
-            onMapClickPoint={handleMapClickPoint}
-            onRemoveViaPoint={handleRemoveViaPoint}
-            onMoveWaypoint={handleMoveWaypoint}
-          />
-          {isCalculatingRoute && (
-            <div className="absolute inset-4 z-30 bg-white/60 backdrop-blur-xs flex items-center justify-center rounded-xl pointer-events-none">
-              <div className="bg-slate-900/90 text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-lg flex items-center gap-2">
-                <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
-                <span>Buscando senderos y pistas de monte...</span>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Perfil Altimétrico */}
-        {route && (
-          <div className="p-4 sm:p-5 border-t border-slate-100 bg-white">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <Mountain className="w-3.5 h-3.5 text-slate-400" />
-                Perfil de Elevación Altimétrico
-              </span>
-              <span className="text-xs text-slate-500 font-medium tabular-nums">
-                Cota mín: {Math.min(...route.elevationProfile.map((p) => p.elevationM))}m | Cota máx: {Math.max(...route.elevationProfile.map((p) => p.elevationM))}m
-              </span>
-            </div>
-
-            <div className="h-20 w-full relative flex items-end">
-              <svg className="w-full h-full overflow-visible" preserveAspectRatio="none" viewBox="0 0 100 40">
-                <defs>
-                  <linearGradient id="eleGradGalicia" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#059669" stopOpacity="0.45" />
-                    <stop offset="100%" stopColor="#059669" stopOpacity="0.0" />
-                  </linearGradient>
-                </defs>
-                <polygon
-                  fill="url(#eleGradGalicia)"
-                  points={`0,40 ${route.elevationProfile
-                    .map((p, idx) => {
-                      const x = (idx / (route.elevationProfile.length - 1)) * 100;
-                      const minEle = Math.min(...route.elevationProfile.map((pt) => pt.elevationM));
-                      const maxEle = Math.max(...route.elevationProfile.map((pt) => pt.elevationM));
-                      const range = Math.max(20, maxEle - minEle);
-                      const y = 35 - ((p.elevationM - minEle) / range) * 26;
-                      return `${x},${Math.max(5, Math.min(38, y))}`;
-                    })
-                    .join(' ')} 100,40`}
-                />
-                <polyline
-                  fill="none"
-                  stroke="#059669"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  points={route.elevationProfile
-                    .map((p, idx) => {
-                      const x = (idx / (route.elevationProfile.length - 1)) * 100;
-                      const minEle = Math.min(...route.elevationProfile.map((pt) => pt.elevationM));
-                      const maxEle = Math.max(...route.elevationProfile.map((pt) => pt.elevationM));
-                      const range = Math.max(20, maxEle - minEle);
-                      const y = 35 - ((p.elevationM - minEle) / range) * 26;
-                      return `${x},${Math.max(5, Math.min(38, y))}`;
-                    })
-                    .join(' ')}
-                />
-              </svg>
-            </div>
-            <div className="flex justify-between text-[11px] text-slate-400 font-semibold mt-1">
-              <span>0 km (Salida)</span>
-              <span>{(route.distanceKm / 2).toFixed(1)} km</span>
-              <span>{route.distanceKm} km (Meta)</span>
-            </div>
-          </div>
-        )}
-
-        {/* Previsualización de Puertos y Subidas (ClimbPro Preview) */}
-        {route && (
-          <div className="p-4 pt-0">
-            <ClimbsPreviewSection
-              climbs={detectedClimbs}
-              onSelectClimb={(climb) => setSelectedClimbId(climb.id)}
-              selectedClimbId={selectedClimbId}
+            {/* Clima y ClimbPro debajo del mapa */}
+            <RouteWeatherWidget
+              lat={activeMapCenter[0]}
+              lng={activeMapCenter[1]}
+              locationName={locationLabel}
+              sport={activeSportDisplay}
             />
+
+            {route && (
+              <ClimbsPreviewSection
+                climbs={detectedClimbs}
+                onSelectClimb={(climb) =>
+                  setSelectedClimbId((prev) => (prev === climb.id ? null : climb.id))
+                }
+                selectedClimbId={selectedClimbId}
+              />
+            )}
           </div>
-        )}
 
-      </div>
-      )}
+          {/* COLUMNA IZQUIERDA: CONTROLES, ZONAS, SENDEROS O FAVORITAS */}
+          <div className="order-2 lg:order-1 space-y-4">
+            {explorerMode === 'loop' && (
+              <>
+                {/* 1. Ubicación de Salida */}
+                <div className="bg-card p-4 rounded-2xl border border-border/60 shadow-sm space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 text-primary" />
+                      <span>{locationLabel}</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleLocateMe}
+                        disabled={isLocating}
+                        className="px-3 py-1.5 rounded-full bg-secondary text-secondary-foreground text-xs font-semibold transition-all flex items-center gap-1 min-h-[36px] active:scale-95"
+                      >
+                        <Navigation className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin' : ''}`} />
+                        <span>Mi GPS</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAllZones((v) => !v)}
+                        className="px-2.5 py-1.5 rounded-full border border-border/60 text-xs font-semibold text-muted-foreground hover:text-foreground flex items-center gap-1 min-h-[36px]"
+                      >
+                        <span>{showAllZones ? 'Menos' : '8 Zonas'}</span>
+                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAllZones ? 'rotate-180' : ''}`} />
+                      </button>
+                    </div>
+                  </div>
 
-      {/* Nota Informativa sobre la Capa de Senderos Homologados */}
-      {explorerMode !== 'heatmap' && (
-        <div className="p-4 bg-emerald-50/70 rounded-xl border border-emerald-200/80 flex items-start gap-3">
-          <Trees className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-          <div className="text-xs text-emerald-950 leading-relaxed">
-            <strong>Base de Datos y Capas Integradas:</strong> Puedes activar en la esquina superior derecha del mapa el botón <strong>«Senderos Homologados Activos»</strong> para superponer directamente la red oficial de senderos (Waymarked Trails / Sendegal PR-G y pistas balizadas BTT). En el modo <strong>«Base de Datos Oficial»</strong> dispones de los circuitos reales de A Limia, San Mamede y el Parque Natural del Xurés con sus perfiles de desnivel y porcentajes de tierra y sendero.
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2">
+                    {visiblePresets.map((preset) => {
+                      const isSelected = selectedZoneId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => handleSelectZone(preset.id)}
+                          className={`text-left px-3 py-2.5 rounded-xl border transition-all text-xs min-h-[44px] ${
+                            isSelected
+                              ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                              : 'bg-muted/40 hover:bg-muted text-foreground border-border/60'
+                          }`}
+                        >
+                          <div className="font-semibold flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5">
+                              {preset.id === 'gps' && <Navigation className="w-3.5 h-3.5" />}
+                              {preset.name}
+                            </span>
+                            {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                          </div>
+                          <p className={`text-[11px] mt-0.5 line-clamp-1 ${isSelected ? 'opacity-85' : 'text-muted-foreground'}`}>
+                            {preset.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 2. Modalidad + Sector de Montaña + Distancia */}
+                <div className="bg-card p-4 rounded-2xl border border-border/60 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-muted-foreground">
+                      Modalidad de Terreno
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setSeedVariant((v) => v + 1)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-border/70 bg-background hover:bg-accent text-primary text-xs font-semibold transition-all min-h-[36px] active:scale-95"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Otra Dirección</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setSport('trail'); setDistanceKm(14); setManualDistanceInput('14'); }}
+                      className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all min-h-[44px] ${
+                        sport === 'trail'
+                          ? 'bg-primary text-primary-foreground shadow-xs'
+                          : 'bg-muted/50 hover:bg-muted text-foreground border border-border/60'
+                      }`}
+                    >
+                      <Mountain className="w-4 h-4" />
+                      <span>Trail Running</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => { setSport('mtb'); setDistanceKm(25); setManualDistanceInput('25'); }}
+                      className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all min-h-[44px] ${
+                        sport === 'mtb'
+                          ? 'bg-amber-600 text-white shadow-xs'
+                          : 'bg-muted/50 hover:bg-muted text-foreground border border-border/60'
+                      }`}
+                    >
+                      <Bike className="w-4 h-4" />
+                      <span>MTB / BTT</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => { setSport('cycling'); setDistanceKm(35); setManualDistanceInput('35'); }}
+                      className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all min-h-[44px] ${
+                        sport === 'cycling'
+                          ? 'bg-sky-600 text-white shadow-xs'
+                          : 'bg-muted/50 hover:bg-muted text-foreground border border-border/60'
+                      }`}
+                    >
+                      <Bike className="w-4 h-4" />
+                      <span>Carretera / Gravel</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => { setSport('running'); setDistanceKm(8); setManualDistanceInput('8'); }}
+                      className={`flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-all min-h-[44px] ${
+                        sport === 'running'
+                          ? 'bg-emerald-700 text-white shadow-xs'
+                          : 'bg-muted/50 hover:bg-muted text-foreground border border-border/60'
+                      }`}
+                    >
+                      <Footprints className="w-4 h-4" />
+                      <span>Running Urbano</span>
+                    </button>
+                  </div>
+
+                  {/* Macizos cercanos (cuando se sale en A Limia / Xinzo, sea preset o GPS) */}
+                  {(sport === 'mtb' || sport === 'trail') && isNearXinzo && (
+                    <div className="pt-3 border-t border-border/60 space-y-2">
+                      <label className="block text-xs font-semibold text-muted-foreground">
+                        Sierra / Macizo Priorizado
+                      </label>
+                      <div className="grid grid-cols-1 gap-2">
+                        {XINZO_MOUNTAIN_SECTORS.map((sector, sIdx) => {
+                          const isCurrentSector = seedVariant % XINZO_MOUNTAIN_SECTORS.length === sIdx;
+                          return (
+                            <button
+                              key={sector.id}
+                              type="button"
+                              onClick={() => setSeedVariant(sIdx)}
+                              className={`p-2.5 rounded-xl border text-left transition-all ${
+                                isCurrentSector
+                                  ? 'bg-secondary border-primary text-foreground ring-1 ring-primary/30'
+                                  : 'bg-muted/35 hover:bg-muted/70 border-border/60 text-foreground'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-xs flex items-center gap-1.5">
+                                  <Mountain className={`w-3.5 h-3.5 ${isCurrentSector ? 'text-primary' : 'text-muted-foreground'}`} />
+                                  {sector.shortName}
+                                </span>
+                                {isCurrentSector && (
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary text-primary-foreground">
+                                    Activo
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Distancia Objetivo & Stepper */}
+                  <div className="pt-3 border-t border-border/60 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-muted-foreground">
+                        Distancia Objetivo
+                      </label>
+                      <span className="text-sm font-bold text-foreground tabular-nums">{distanceKm} km</span>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2">
+                      {distancePresets.map((kms) => (
+                        <button
+                          key={kms}
+                          type="button"
+                          onClick={() => {
+                            setDistanceKm(kms);
+                            setManualDistanceInput(String(kms));
+                          }}
+                          className={`py-2 px-1 rounded-full text-xs font-semibold transition-all text-center min-h-[40px] ${
+                            distanceKm === kms
+                              ? 'bg-primary text-primary-foreground shadow-xs'
+                              : 'bg-muted/60 hover:bg-muted text-foreground border border-border/60'
+                          }`}
+                        >
+                          {kms} km
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 p-2.5 bg-muted/40 rounded-xl border border-border/60">
+                      <span className="text-xs font-semibold text-foreground pl-1">
+                        Distancia manual (3–300 km)
+                      </span>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const currentParsed = parseFloat(manualDistanceInput) || distanceKm;
+                            const step = sport === 'cycling' ? 5 : 2;
+                            const next = Math.max(3, currentParsed - step);
+                            setManualDistanceInput(String(next));
+                          }}
+                          className="w-10 h-10 rounded-full bg-card border border-border hover:bg-accent text-foreground flex items-center justify-center transition-all active:scale-95"
+                          title="Restar kilómetros"
+                          aria-label="Restar kilómetros"
+                        >
+                          <Minus className="w-4 h-4" />
+                        </button>
+
+                        <div className="relative flex items-center">
+                          <input
+                            type="number"
+                            min={3}
+                            max={300}
+                            step={1}
+                            value={manualDistanceInput}
+                            onChange={(e) => setManualDistanceInput(e.target.value)}
+                            className="w-20 h-10 px-2 bg-card border border-border rounded-xl text-center font-bold text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-ring tabular-nums pr-7"
+                            placeholder="Km"
+                            aria-label="Distancia manual en kilómetros"
+                          />
+                          <span className="absolute right-2 text-xs font-semibold text-muted-foreground pointer-events-none">
+                            km
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const currentParsed = parseFloat(manualDistanceInput) || distanceKm;
+                            const step = sport === 'cycling' ? 5 : 2;
+                            const next = Math.min(300, currentParsed + step);
+                            setManualDistanceInput(String(next));
+                          }}
+                          className="w-10 h-10 rounded-full bg-card border border-border hover:bg-accent text-foreground flex items-center justify-center transition-all active:scale-95"
+                          title="Sumar kilómetros"
+                          aria-label="Sumar kilómetros"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Editor Interactivo de Waypoints en el Mapa */}
+                <div className="bg-card p-4 rounded-2xl border border-border/60 shadow-sm space-y-3">
+                  <div>
+                    <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                      <MousePointerClick className="w-4 h-4 text-primary" />
+                      <span>Trazado a Medida Tocando el Mapa</span>
+                    </span>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Activa un modo y toca el mapa para fijar puntos. Arrastra «INI» o los pasos para afinar.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setClickMode(clickMode === 'set_start' ? 'none' : 'set_start')}
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all min-h-[42px] ${
+                        clickMode === 'set_start'
+                          ? 'bg-primary text-primary-foreground shadow-xs'
+                          : 'bg-muted/50 hover:bg-muted text-foreground border border-border/60'
+                      }`}
+                    >
+                      <MapPin className="w-3.5 h-3.5" />
+                      <span>Inicio</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setClickMode(clickMode === 'add_via' ? 'none' : 'add_via')}
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all min-h-[42px] ${
+                        clickMode === 'add_via'
+                          ? 'bg-amber-600 text-white shadow-xs'
+                          : 'bg-muted/50 hover:bg-muted text-foreground border border-border/60'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Paso ({customViaPoints.length})</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setClickMode(clickMode === 'set_end' ? 'none' : 'set_end')}
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all min-h-[42px] ${
+                        clickMode === 'set_end'
+                          ? 'bg-destructive text-white shadow-xs'
+                          : 'bg-muted/50 hover:bg-muted text-foreground border border-border/60'
+                      }`}
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>{customEnd ? 'Cambiar Fin' : 'Fin Distinto'}</span>
+                    </button>
+
+                    {customEnd && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomEnd(null)}
+                        className="flex items-center gap-1 px-3 py-2 rounded-full text-xs font-semibold bg-secondary text-secondary-foreground min-h-[42px]"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Hacer Circular</span>
+                      </button>
+                    )}
+
+                    {customViaPoints.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomViaPoints((prev) => prev.slice(0, -1))}
+                        className="flex items-center gap-1 px-3 py-2 rounded-full text-xs font-semibold bg-muted text-foreground border border-border/60 min-h-[42px]"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span>Deshacer</span>
+                      </button>
+                    )}
+
+                    {(customViaPoints.length > 0 || customEnd || customStart) && (
+                      <button
+                        type="button"
+                        onClick={handleClearCustomWaypoints}
+                        className="flex items-center gap-1 px-3 py-2 rounded-full text-xs font-semibold bg-destructive/10 text-destructive min-h-[42px]"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Limpiar</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {(customStart || customViaPoints.length > 0 || customEnd) && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60 text-xs">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary text-primary-foreground font-semibold">
+                        INI
+                      </span>
+                      {customViaPoints.map((_, idx) => (
+                        <React.Fragment key={`via-badge-${idx}`}>
+                          <span className="text-muted-foreground">→</span>
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-semibold">
+                            <span>#{idx + 1}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveViaPoint(idx)}
+                              className="hover:text-destructive"
+                              aria-label={`Eliminar paso ${idx + 1}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        </React.Fragment>
+                      ))}
+                      <span className="text-muted-foreground">→</span>
+                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-semibold ${customEnd ? 'bg-destructive text-white' : 'bg-muted text-foreground'}`}>
+                        {customEnd ? 'FIN' : 'Circular'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* MODO BASE OFICIAL DE SENDEROS */}
+            {explorerMode === 'database' && (
+              <div className="bg-card p-4 rounded-2xl border border-border/60 shadow-sm space-y-4">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <Database className="w-4 h-4 text-primary" />
+                    <span>Catálogo PR-G &amp; BTT</span>
+                  </h3>
+                  <div className="flex items-center gap-1.5">
+                    {(['all', 'mtb', 'trail'] as const).map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setDbFilter(cat)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all min-h-[36px] ${
+                          dbFilter === cat
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-muted/60 text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {cat === 'all' ? 'Todas' : cat === 'mtb' ? 'BTT' : 'Trail'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3 max-h-[680px] overflow-y-auto pr-1">
+                  {filteredTrails.map((trail) => {
+                    const isSelected = selectedTrailId === trail.id;
+                    const isMtb = trail.category === 'mtb';
+                    return (
+                      <div
+                        key={trail.id}
+                        onClick={() => handleSelectOfficialTrail(trail)}
+                        className={`p-4 rounded-2xl border transition-all cursor-pointer space-y-3 ${
+                          isSelected
+                            ? 'bg-secondary/60 border-primary ring-1 ring-primary/30 shadow-xs'
+                            : 'bg-background/60 hover:bg-muted/50 border-border/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                            isMtb
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                              : 'bg-secondary text-primary border-primary/25'
+                          }`}>
+                            {trail.codePRG || (isMtb ? 'BTT Oficial' : 'Trail')}
+                          </span>
+                          <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-card border border-border/60 text-muted-foreground">
+                            {trail.difficulty}
+                          </span>
+                        </div>
+
+                        <div>
+                          <h4 className="text-sm font-bold text-foreground leading-snug">{trail.name}</h4>
+                          <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{trail.description}</p>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs tabular-nums font-semibold text-foreground pt-1">
+                          <span>{trail.distanceKm} km</span>
+                          <span className="text-primary">+{trail.elevationGainM} m</span>
+                          <span className="text-muted-foreground">{trail.estimatedTimeMin} min</span>
+                        </div>
+
+                        <div className="space-y-1">
+                          <div className="w-full bg-muted rounded-full h-1.5 flex overflow-hidden">
+                            <div style={{ width: `${trail.terrainBreakdown.trailPercent}%` }} className="bg-primary h-full" />
+                            <div style={{ width: `${trail.terrainBreakdown.trackPercent}%` }} className="bg-amber-500 h-full" />
+                            <div style={{ width: `${trail.terrainBreakdown.roadPercent}%` }} className="bg-slate-400 h-full" />
+                          </div>
+                          <div className="flex justify-between text-[11px] text-muted-foreground">
+                            <span>{trail.terrainBreakdown.trailPercent}% Senda</span>
+                            <span>{trail.terrainBreakdown.trackPercent}% Pista</span>
+                            <span>{trail.terrainBreakdown.roadPercent}% Asfalto</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* MODO RUTAS FAVORITAS GUARDADAS */}
+            {explorerMode === 'saved' && (
+              <div className="bg-card p-4 rounded-2xl border border-border/60 shadow-sm space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <Bookmark className="w-4 h-4 text-primary" />
+                    <span>Mis Rutas Favoritas</span>
+                  </h3>
+                  <span className="text-xs text-muted-foreground tabular-nums">{savedRoutes.length} guardadas</span>
+                </div>
+
+                {savedRoutes.length === 0 ? (
+                  <div className="p-6 rounded-2xl bg-muted/40 border border-dashed border-border text-center space-y-3">
+                    <div className="w-12 h-12 rounded-full bg-secondary text-primary flex items-center justify-center mx-auto">
+                      <Bookmark className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-sm font-semibold text-foreground">Aún no tienes rutas guardadas</p>
+                      <p className="text-xs text-muted-foreground">
+                        Pulsa «Guardar» en cualquier ruta generada o de montaña para tenerla siempre a mano.
+                      </p>
+                    </div>
+                    <Button size="pill" variant="secondary" onClick={() => setExplorerMode('loop')} className="text-xs">
+                      Explorar Rutas
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-[650px] overflow-y-auto pr-1">
+                    {savedRoutes.map((sr) => (
+                      <div
+                        key={sr.id}
+                        className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
+                          route?.id === sr.id
+                            ? 'bg-secondary/60 border-primary'
+                            : 'bg-background/60 hover:bg-muted/50 border-border/60'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleLoadSavedRoute(sr)}
+                          className="text-left flex-1 min-w-0"
+                        >
+                          <p className="text-sm font-semibold text-foreground truncate">{sr.name}</p>
+                          <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                            {sr.distanceKm} km · +{sr.elevationGainM} m · {sr.estimatedTimeMin} min
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => persistSavedRoutes(savedRoutes.filter((r) => r.id !== sr.id))}
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 shrink-0"
+                          title="Eliminar de Favoritas"
+                          aria-label="Eliminar ruta guardada"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Modal de sincronización para COROS, iGPSPORT, Garmin y Strava */}
       {route && (
         <DeviceSyncModal
           isOpen={isSyncModalOpen}
           onClose={() => setIsSyncModalOpen(false)}
           trackName={route.name}
-          sport={sport}
+          sport={activeSportDisplay}
           gpxContent={route.gpxContent}
           coordinates={route.coordinates}
           elevationProfile={route.elevationProfile}
@@ -1242,17 +1345,15 @@ export function RouteExplorer({
         />
       )}
 
-      {/* Modal de planificación de salida con meteorología y nutrición para ciclocomputador */}
       {route && (
         <RouteNutritionPlannerModal
           isOpen={isNutritionModalOpen}
           onClose={() => setIsNutritionModalOpen(false)}
           route={route}
-          sport={sport}
+          sport={activeSportDisplay}
           onSuccessGarmin={(msg) => setStatusMessage(msg)}
         />
       )}
-
     </div>
   );
 }

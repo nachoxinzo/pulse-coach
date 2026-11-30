@@ -1,30 +1,33 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { 
-  Activity, 
-  Compass, 
-  Flame, 
-  HeartPulse, 
-  Menu, 
-  X, 
-  CheckCircle2, 
-  Watch, 
-  Trophy, 
-  User, 
-  LogOut, 
+import {
+  Activity,
+  Compass,
+  Flame,
+  HeartPulse,
+  Menu,
+  X,
+  CheckCircle2,
+  Watch,
+  Trophy,
+  User,
+  LogOut,
   LayoutDashboard,
   Sparkles,
   Sun,
   Moon,
   Monitor,
-  Award
+  Award,
 } from 'lucide-react';
 import { UserSessionPayload } from '@/lib/auth';
+import { Button } from '@/components/ui/button';
+
+type AppTab = 'dashboard' | 'coach' | 'biometrics' | 'routes' | 'events' | 'activities';
 
 interface NavbarProps {
-  activeTab: 'dashboard' | 'coach' | 'biometrics' | 'routes' | 'events' | 'activities';
-  onSelectTab: (tab: 'dashboard' | 'coach' | 'biometrics' | 'routes' | 'events' | 'activities') => void;
+  activeTab: AppTab;
+  onSelectTab: (tab: AppTab) => void;
   streakDays: number;
   todayCompleted: boolean;
   onOpenSync: (tab?: 'garmin' | 'coros' | 'igpsport' | 'strava') => void;
@@ -50,7 +53,6 @@ export function Navbar({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState<'system' | 'dark' | 'light'>('system');
 
-  // Inicializar y escuchar el tema
   useEffect(() => {
     try {
       const stored = localStorage.getItem('pulse_theme') as 'system' | 'dark' | 'light' | null;
@@ -65,7 +67,6 @@ export function Navbar({
       // Ignorar en SSR
     }
 
-    // Escuchar cambios de preferencia del sistema si está en 'system'
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleChange = () => {
       const currentStored = localStorage.getItem('pulse_theme');
@@ -80,14 +81,9 @@ export function Navbar({
   const applyTheme = (targetTheme: 'system' | 'dark' | 'light') => {
     const root = document.documentElement;
     let isDark = false;
-
-    if (targetTheme === 'dark') {
-      isDark = true;
-    } else if (targetTheme === 'light') {
-      isDark = false;
-    } else {
-      isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    }
+    if (targetTheme === 'dark') isDark = true;
+    else if (targetTheme === 'light') isDark = false;
+    else isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
 
     if (isDark) {
       root.classList.add('dark');
@@ -99,11 +95,8 @@ export function Navbar({
   };
 
   const handleToggleTheme = () => {
-    let nextTheme: 'system' | 'dark' | 'light' = 'dark';
-    if (theme === 'system') nextTheme = 'dark';
-    else if (theme === 'dark') nextTheme = 'light';
-    else nextTheme = 'system';
-
+    const nextTheme: 'system' | 'dark' | 'light' =
+      theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system';
     setTheme(nextTheme);
     try {
       localStorage.setItem('pulse_theme', nextTheme);
@@ -113,55 +106,59 @@ export function Navbar({
     applyTheme(nextTheme);
   };
 
-  const navItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'coach', label: 'Coach', icon: Flame },
-    { id: 'biometrics', label: 'EvoLab', icon: HeartPulse },
-    { id: 'routes', label: 'Rutas', icon: Compass },
-    { id: 'events', label: 'Eventos', icon: Trophy },
-    { id: 'activities', label: 'Historial', icon: Activity },
-  ] as const;
+  const navItems: { id: AppTab; label: string; mobileLabel: string; icon: React.ElementType }[] = [
+    { id: 'routes', label: 'Explorar', mobileLabel: 'Explorar', icon: Compass },
+    { id: 'dashboard', label: 'Hoy', mobileLabel: 'Hoy', icon: LayoutDashboard },
+    { id: 'coach', label: 'Coach', mobileLabel: 'Coach', icon: Flame },
+    { id: 'biometrics', label: 'EvoLab', mobileLabel: 'EvoLab', icon: HeartPulse },
+    { id: 'events', label: 'Eventos', mobileLabel: 'Eventos', icon: Trophy },
+    { id: 'activities', label: 'Actividad', mobileLabel: 'Actividad', icon: Activity },
+  ];
 
-  const handleSelect = (tab: 'dashboard' | 'coach' | 'biometrics' | 'routes' | 'events' | 'activities') => {
+  // Barra inferior móvil de 5 destinos principales estilo AllTrails iOS
+  const mobileBottomTabs = navItems.filter((item) => item.id !== 'biometrics');
+
+  const handleSelect = (tab: AppTab) => {
     onSelectTab(tab);
     setMobileMenuOpen(false);
   };
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full bg-white/95 dark:bg-[#0B1120]/95 backdrop-blur-md border-b border-slate-200/90 dark:border-slate-800 shadow-[0_1px_3px_0_rgba(15,23,42,0.03)] pt-safe transition-colors">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-14 sm:h-16">
-            
+      <header className="sticky top-0 z-40 w-full bg-card/90 backdrop-blur-md border-b border-border/60 shadow-2xs pt-safe transition-colors">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-6 lg:px-8">
+          <div className="flex items-center justify-between h-14 sm:h-16 gap-2">
             {/* Logo & Marca */}
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-              <button 
+            <div className="flex items-center gap-2 shrink-0">
+              <button
                 onClick={() => handleSelect('dashboard')}
-                className="flex items-center gap-2 text-left focus:outline-hidden"
+                className="flex items-center gap-2 text-left focus:outline-hidden rounded-xl"
               >
-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-950 border border-cyan-500/40 flex items-center justify-center p-1 shadow-[0_0_12px_rgba(6,182,212,0.3)] shrink-0 overflow-hidden">
-                  <img 
-                    src="/logo.png" 
-                    alt="Pulse Coach Logo" 
-                    className="w-full h-full object-contain filter drop-shadow-[0_0_4px_rgba(6,182,212,0.6)]" 
+                <div className="w-9 h-9 rounded-xl bg-primary/10 border border-primary/25 flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+                  <img
+                    src="/logo.png"
+                    alt="Pulse Coach Logo"
+                    className="w-full h-full object-contain"
                   />
                 </div>
-                <div>
+                <div className="whitespace-nowrap">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-black text-base sm:text-lg tracking-tight text-slate-900 dark:text-white leading-tight">
+                    <span className="font-bold text-base tracking-tight text-foreground leading-tight">
                       Pulse Coach
                     </span>
-                    <span className="text-[9px] sm:text-[10px] uppercase font-black tracking-wider px-1.5 py-0.2 rounded-md bg-cyan-50 dark:bg-cyan-950/80 text-cyan-800 dark:text-cyan-300 border border-cyan-200 dark:border-cyan-800">
-                      EvoLab
+                    <span className="hidden 2xl:inline-flex text-[11px] font-semibold px-2 py-0.5 rounded-full bg-secondary text-secondary-foreground border border-border/60">
+                      Outdoor
                     </span>
                   </div>
-                  <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium hidden sm:block">Inteligencia Deportiva & Rutas</p>
+                  <p className="text-[11px] text-muted-foreground font-medium hidden xl:block">
+                    Rutas de Montaña &amp; EvoLab
+                  </p>
                 </div>
               </button>
             </div>
 
-            {/* Navegación Desktop */}
-            <nav className="hidden md:flex items-center gap-1">
+            {/* Navegación Desktop estilo Pill */}
+            <nav className="hidden md:flex items-center gap-0.5 lg:gap-1 bg-muted/60 p-1 rounded-full border border-border/50 shrink-0">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
@@ -169,104 +166,109 @@ export function Navbar({
                   <button
                     key={item.id}
                     onClick={() => handleSelect(item.id)}
-                    className={`flex items-center gap-2 px-3 py-1.5 lg:px-3.5 lg:py-2 rounded-lg text-xs lg:text-sm font-semibold transition-all duration-150 touch-target ${
+                    className={`flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all duration-150 min-h-[36px] ${
                       isActive
-                        ? 'bg-slate-900 dark:bg-cyan-500 text-white dark:text-slate-950 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-[0.98]'
+                        ? 'bg-primary text-primary-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground hover:bg-card/80 active:scale-[0.98]'
                     }`}
                   >
-                    <Icon className={`w-4 h-4 stroke-[1.75] ${isActive ? 'text-cyan-400 dark:text-slate-950' : 'text-slate-400 dark:text-slate-400'}`} />
+                    <Icon className="w-3.5 h-3.5 stroke-[1.75] shrink-0" />
                     <span>{item.label}</span>
                   </button>
                 );
               })}
             </nav>
 
-            {/* Acciones de la derecha: Racha + Tema + Auth */}
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              
-              {/* Selector Rápido de Tema (Claro / Oscuro / Auto) */}
+            {/* Acciones de la derecha */}
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 onClick={handleToggleTheme}
-                className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-cyan-600 dark:hover:text-cyan-400 transition-all touch-target"
-                title={`Tema actual: ${theme === 'system' ? 'Automático (Sistema del móvil)' : theme === 'dark' ? 'Modo Oscuro' : 'Modo Claro'}. Toca para cambiar.`}
+                className="w-9 h-9 rounded-full border border-border/60 bg-background/80 text-muted-foreground hover:text-foreground hover:bg-accent transition-all flex items-center justify-center shrink-0"
+                title={`Tema actual: ${theme === 'system' ? 'Automático' : theme === 'dark' ? 'Modo Oscuro' : 'Modo Claro'}`}
                 aria-label="Cambiar tema de color"
               >
                 {theme === 'dark' ? (
-                  <Moon className="w-4 h-4 text-cyan-400" />
+                  <Moon className="w-4 h-4 text-primary" />
                 ) : theme === 'light' ? (
-                  <Sun className="w-4 h-4 text-amber-500" />
+                  <Sun className="w-4 h-4 text-amber-600" />
                 ) : (
-                  <Monitor className="w-4 h-4 text-indigo-400" />
+                  <Monitor className="w-4 h-4 text-primary" />
                 )}
               </button>
 
               {/* Racha Non-Zero */}
-              <div 
-                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg border text-xs font-semibold tabular-nums ${
+              <div
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-semibold tabular-nums whitespace-nowrap min-h-[36px] shrink-0 ${
                   todayCompleted
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
-                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                    ? 'bg-secondary text-primary border-primary/25'
+                    : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25'
                 }`}
-                title={todayCompleted ? '¡Día completado! Racha activa' : 'Entreno de hoy pendiente'}
+                title={todayCompleted ? 'Día completado. Racha activa.' : 'Entreno de hoy pendiente'}
               >
                 {todayCompleted ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 stroke-[2]" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-primary stroke-[2] shrink-0" />
                 ) : (
-                  <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 stroke-[2]" />
+                  <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 stroke-[2] shrink-0" />
                 )}
-                <span>{streakDays} <span className="hidden sm:inline">días</span></span>
+                <span>{streakDays}d</span>
               </div>
 
-              {/* Botón Sincronizar Reloj / GPS (Desktop) */}
-              <button
+              {/* Botón Sincronizar Reloj (Desktop) */}
+              <Button
+                variant="outline"
+                size="sm"
                 onClick={() => onOpenSync('coros')}
-                className="hidden lg:flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] touch-target"
+                className="hidden lg:inline-flex rounded-full min-h-[36px] text-xs px-2.5 xl:px-3"
                 title="Vincular relojes COROS, Garmin, ciclocomputadores iGPSPORT y Strava"
               >
-                <Watch className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 stroke-[1.75]" />
-                <span>Vincular Reloj / GPS</span>
-              </button>
+                <Watch className="w-3.5 h-3.5 text-primary stroke-[1.75]" />
+                <span className="hidden xl:inline">Reloj / GPS</span>
+              </Button>
 
-              {/* Botón Guía / Tutorial (Desktop) */}
               {onOpenTutorial && (
-                <button
+                <Button
+                  variant="ghost"
+                  size="sm"
                   onClick={onOpenTutorial}
-                  className="hidden sm:flex items-center gap-1 px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-cyan-600 dark:hover:text-cyan-400 text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] touch-target"
+                  className="hidden lg:inline-flex rounded-full min-h-[36px] text-xs px-2.5"
                   title="Ver Tutorial Guiado"
+                  aria-label="Ver Tutorial Guiado"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-                  <span>Guía</span>
-                </button>
+                  <Sparkles className="w-3.5 h-3.5 text-primary" />
+                  <span className="hidden 2xl:inline">Guía</span>
+                </Button>
               )}
 
-              {/* Botón Informe Ejecutivo PDF (Desktop) */}
               {onOpenReport && (
-                <button
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={onOpenReport}
-                  className="hidden xl:flex items-center gap-1.5 px-3 py-2 rounded-lg border border-cyan-200 dark:border-cyan-800/80 bg-cyan-50/50 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-300 hover:bg-cyan-100 text-xs font-bold shadow-2xs transition-all active:scale-[0.98] touch-target"
-                  title="Generar Certificado e Informe Ejecutivo PDF"
+                  className="hidden xl:inline-flex rounded-full min-h-[36px] text-xs px-2.5"
+                  title="Generar Informe Ejecutivo PDF"
+                  aria-label="Generar Informe Ejecutivo PDF"
                 >
-                  <Award className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 stroke-[2]" />
-                  <span>Informe PDF</span>
-                </button>
+                  <Award className="w-3.5 h-3.5 stroke-[2]" />
+                  <span className="hidden 2xl:inline">Informe PDF</span>
+                </Button>
               )}
 
               {/* Estado de Usuario / Auth */}
               {currentUser ? (
-                <div className="hidden sm:flex items-center gap-1.5 pl-1.5 border-l border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-200">
-                    <User className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
-                    <span className="font-bold max-w-[85px] truncate">{currentUser.name}</span>
-                    <span className="text-[9px] uppercase font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 px-1 rounded border border-slate-200 dark:border-slate-700">
+                <div className="hidden sm:flex items-center gap-1.5 pl-1.5 border-l border-border/60">
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-muted/70 border border-border/60 text-xs text-foreground">
+                    <User className="w-3.5 h-3.5 text-primary" />
+                    <span className="font-semibold max-w-[85px] truncate">{currentUser.name}</span>
+                    <span className="text-[11px] uppercase font-semibold text-muted-foreground bg-card px-1.5 py-0.5 rounded-full border border-border/50">
                       {currentUser.primaryDevice}
                     </span>
                   </div>
                   {onLogout && (
                     <button
                       onClick={onLogout}
-                      className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-all touch-target"
+                      className="w-10 h-10 flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-full transition-all"
                       title="Cerrar sesión"
+                      aria-label="Cerrar sesión"
                     >
                       <LogOut className="w-4 h-4" />
                     </button>
@@ -275,71 +277,101 @@ export function Navbar({
               ) : (
                 onOpenAuth && (
                   <div className="hidden sm:flex items-center gap-1.5">
-                    <button
+                    <Button
+                      variant="outline"
+                      size="sm"
                       onClick={() => onOpenAuth('login')}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all touch-target"
+                      className="rounded-full min-h-[38px] text-xs"
                     >
-                      <span>Entrar</span>
-                    </button>
-                    <button
+                      Entrar
+                    </Button>
+                    <Button
+                      size="sm"
                       onClick={() => onOpenAuth('register')}
-                      className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black shadow-xs transition-all touch-target"
+                      className="rounded-full min-h-[38px] text-xs"
                     >
-                      <span>Registro</span>
-                    </button>
+                      Registro
+                    </Button>
                   </div>
                 )
               )}
 
-              {/* Botón Hamburguesa Móvil Accesible */}
+              {/* Botón Menú Secundario Móvil */}
               <button
                 onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="md:hidden flex items-center justify-center w-10 h-10 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-850 active:scale-95 transition-all touch-target"
-                aria-label="Abrir menú"
+                className="md:hidden flex items-center justify-center w-10 h-10 rounded-full text-foreground hover:bg-accent active:scale-95 transition-all"
+                aria-label="Abrir menú de cuenta y herramientas"
               >
-                {mobileMenuOpen ? <X className="w-6 h-6 stroke-[2]" /> : <Menu className="w-6 h-6 stroke-[2]" />}
+                {mobileMenuOpen ? <X className="w-5 h-5 stroke-[2]" /> : <Menu className="w-5 h-5 stroke-[2]" />}
               </button>
             </div>
           </div>
         </div>
       </header>
 
-      {/* Drawer Móvil Off-Canvas Profesional con Safe Areas */}
+      {/* Barra Inferior Móvil estilo AllTrails iOS */}
+      <nav
+        aria-label="Navegación principal móvil"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-card/95 backdrop-blur-md border-t border-border/60 pb-safe px-1 pt-1 shadow-[0_-4px_20px_rgba(20,34,27,0.08)]"
+      >
+        <div className="grid grid-cols-5 gap-1">
+          {mobileBottomTabs.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => handleSelect(item.id)}
+                className={`flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl min-h-[48px] transition-all active:scale-95 ${
+                  isActive
+                    ? 'text-primary font-bold bg-secondary/70'
+                    : 'text-muted-foreground hover:text-foreground font-medium'
+                }`}
+              >
+                <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />
+                <span className="text-[11px] mt-0.5 leading-none">{item.mobileLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Drawer Secundario Móvil */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
-          <div 
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs transition-opacity"
+          <div
+            className="fixed inset-0 bg-foreground/40 backdrop-blur-xs transition-opacity"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative ml-auto w-full max-w-xs bg-white dark:bg-[#0B1120] text-slate-900 dark:text-white h-full shadow-2xl flex flex-col p-5 z-10 pt-safe pb-safe border-l border-slate-200 dark:border-slate-800 overflow-y-auto">
-            
-            <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
+          <div className="relative ml-auto w-full max-w-xs bg-card text-foreground h-full shadow-2xl flex flex-col p-5 z-10 pt-safe pb-safe border-l border-border/60 overflow-y-auto">
+            <div className="flex items-center justify-between pb-4 border-b border-border/60">
               <div className="flex items-center gap-2">
-                <HeartPulse className="w-5 h-5 text-cyan-500 stroke-[2]" />
-                <span className="font-bold text-slate-900 dark:text-white text-base">Menú Pulse Coach</span>
+                <HeartPulse className="w-5 h-5 text-primary stroke-[2]" />
+                <span className="font-bold text-foreground text-base">Opciones &amp; Cuenta</span>
               </div>
               <button
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="w-10 h-10 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground hover:bg-accent"
+                aria-label="Cerrar menú"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Selector de Tema en Móvil */}
-            <div className="py-3 border-b border-slate-200 dark:border-slate-800">
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-2">
+            {/* Selector de Tema */}
+            <div className="py-3 border-b border-border/60">
+              <span className="text-xs font-semibold text-muted-foreground block mb-2">
                 Tema de Visualización
               </span>
-              <div className="grid grid-cols-3 gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+              <div className="grid grid-cols-3 gap-1.5 bg-muted p-1 rounded-xl border border-border/60 text-xs">
                 <button
                   onClick={() => {
                     setTheme('system');
                     try { localStorage.setItem('pulse_theme', 'system'); } catch {}
                     applyTheme('system');
                   }}
-                  className={`py-1.5 px-2 rounded-lg font-medium flex items-center justify-center gap-1 transition-all ${
-                    theme === 'system' ? 'bg-white dark:bg-slate-800 text-cyan-600 dark:text-cyan-400 shadow-xs font-bold' : 'text-slate-500 dark:text-slate-400'
+                  className={`py-2 px-2 rounded-lg font-medium flex items-center justify-center gap-1 transition-all ${
+                    theme === 'system' ? 'bg-card text-primary shadow-2xs font-semibold' : 'text-muted-foreground'
                   }`}
                 >
                   <Monitor className="w-3.5 h-3.5" />
@@ -351,8 +383,8 @@ export function Navbar({
                     try { localStorage.setItem('pulse_theme', 'dark'); } catch {}
                     applyTheme('dark');
                   }}
-                  className={`py-1.5 px-2 rounded-lg font-medium flex items-center justify-center gap-1 transition-all ${
-                    theme === 'dark' ? 'bg-white dark:bg-slate-800 text-cyan-600 dark:text-cyan-400 shadow-xs font-bold' : 'text-slate-500 dark:text-slate-400'
+                  className={`py-2 px-2 rounded-lg font-medium flex items-center justify-center gap-1 transition-all ${
+                    theme === 'dark' ? 'bg-card text-primary shadow-2xs font-semibold' : 'text-muted-foreground'
                   }`}
                 >
                   <Moon className="w-3.5 h-3.5" />
@@ -364,8 +396,8 @@ export function Navbar({
                     try { localStorage.setItem('pulse_theme', 'light'); } catch {}
                     applyTheme('light');
                   }}
-                  className={`py-1.5 px-2 rounded-lg font-medium flex items-center justify-center gap-1 transition-all ${
-                    theme === 'light' ? 'bg-white dark:bg-slate-800 text-amber-600 shadow-xs font-bold' : 'text-slate-500 dark:text-slate-400'
+                  className={`py-2 px-2 rounded-lg font-medium flex items-center justify-center gap-1 transition-all ${
+                    theme === 'light' ? 'bg-card text-amber-600 shadow-2xs font-semibold' : 'text-muted-foreground'
                   }`}
                 >
                   <Sun className="w-3.5 h-3.5" />
@@ -374,7 +406,7 @@ export function Navbar({
               </div>
             </div>
 
-            {/* Enlaces de Pestañas */}
+            {/* Acceso directo a Biometría EvoLab + Secciones */}
             <div className="py-3 space-y-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -385,116 +417,127 @@ export function Navbar({
                     onClick={() => handleSelect(item.id)}
                     className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors touch-target ${
                       isActive
-                        ? 'bg-slate-900 dark:bg-cyan-500 text-white dark:text-slate-950 font-bold'
-                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-850'
+                        ? 'bg-primary text-primary-foreground'
+                        : 'text-foreground hover:bg-accent'
                     }`}
                   >
-                    <Icon className={`w-5 h-5 ${isActive ? 'text-cyan-400 dark:text-slate-950' : 'text-slate-400'}`} />
+                    <Icon className="w-5 h-5" />
                     <span>{item.label}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Acciones Inferiores del Menú Móvil */}
-            <div className="mt-auto pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            {/* Acciones Inferiores */}
+            <div className="mt-auto pt-4 border-t border-border/60 space-y-2.5">
               {currentUser ? (
-                <div className="p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="p-3.5 bg-muted/60 rounded-2xl border border-border/60 space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <User className="w-4 h-4 text-cyan-500" />
-                      <span className="text-xs font-bold text-slate-900 dark:text-white">{currentUser.name}</span>
+                      <User className="w-4 h-4 text-primary" />
+                      <span className="text-xs font-bold text-foreground">{currentUser.name}</span>
                     </div>
-                    <span className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                    <span className="text-[11px] uppercase font-semibold text-muted-foreground bg-card px-2 py-0.5 rounded-full border border-border/60">
                       {currentUser.primaryDevice}
                     </span>
                   </div>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">{currentUser.email}</span>
+                  <span className="text-xs text-muted-foreground block truncate">{currentUser.email}</span>
                   {onLogout && (
-                    <button
+                    <Button
+                      variant="destructive"
+                      size="touch"
                       onClick={() => {
                         setMobileMenuOpen(false);
                         onLogout();
                       }}
-                      className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-bold text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 rounded-lg transition-colors"
+                      className="w-full"
                     >
-                      <LogOut className="w-3.5 h-3.5" />
+                      <LogOut className="w-4 h-4" />
                       <span>Cerrar Sesión</span>
-                    </button>
+                    </Button>
                   )}
                 </div>
               ) : (
                 onOpenAuth && (
                   <div className="grid grid-cols-2 gap-2">
-                    <button
+                    <Button
+                      variant="outline"
+                      size="touch"
                       onClick={() => {
                         setMobileMenuOpen(false);
                         onOpenAuth('login');
                       }}
-                      className="flex items-center justify-center py-2.5 px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-white text-xs font-bold touch-target"
                     >
-                      Iniciar Sesión
-                    </button>
-                    <button
+                      Entrar
+                    </Button>
+                    <Button
+                      size="touch"
                       onClick={() => {
                         setMobileMenuOpen(false);
                         onOpenAuth('register');
                       }}
-                      className="flex items-center justify-center py-2.5 px-3 rounded-xl bg-cyan-500 text-slate-950 text-xs font-black touch-target"
                     >
-                      Registrarse
-                    </button>
+                      Registro
+                    </Button>
                   </div>
                 )
               )}
 
               <div className="grid grid-cols-2 gap-2">
-                <button
+                <Button
+                  variant="secondary"
+                  size="touch"
                   onClick={() => {
                     setMobileMenuOpen(false);
                     onOpenSync('coros');
                   }}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-cyan-200 dark:border-cyan-800/80 bg-cyan-50/50 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-300 text-xs font-bold touch-target"
+                  className="text-xs"
                 >
-                  <Watch className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                  <Watch className="w-4 h-4" />
                   <span>COROS / iGPS</span>
-                </button>
-                <button
+                </Button>
+                <Button
+                  variant="outline"
+                  size="touch"
                   onClick={() => {
                     setMobileMenuOpen(false);
                     onOpenSync('garmin');
                   }}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-bold touch-target"
+                  className="text-xs"
                 >
-                  <Watch className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+                  <Watch className="w-4 h-4" />
                   <span>Garmin / Strava</span>
-                </button>
+                </Button>
               </div>
 
               {onOpenTutorial && (
-                <button
+                <Button
+                  variant="outline"
+                  size="touch"
                   onClick={() => {
                     setMobileMenuOpen(false);
                     onOpenTutorial();
                   }}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-cyan-200 dark:border-cyan-800/80 bg-cyan-50/60 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-300 text-xs font-semibold touch-target"
+                  className="w-full text-xs"
                 >
-                  <Sparkles className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                  <Sparkles className="w-4 h-4 text-primary" />
                   <span>Ver Tutorial Guiado</span>
-                </button>
+                </Button>
               )}
 
               {onOpenReport && (
-                <button
+                <Button
+                  variant="secondary"
+                  size="touch"
                   onClick={() => {
                     setMobileMenuOpen(false);
                     onOpenReport();
                   }}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-bold touch-target"
+                  className="w-full text-xs"
                 >
-                  <Award className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                  <Award className="w-4 h-4" />
                   <span>Informe Ejecutivo PDF</span>
-                </button>
+                </Button>
               )}
             </div>
           </div>

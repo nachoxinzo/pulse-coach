@@ -3,6 +3,35 @@ import { buildGpxXml } from './gpx-builder';
 
 export const DEFAULT_COORDS = { lat: 42.0630, lng: -7.7240 }; // Xinzo de Limia
 
+// Cachés en memoria con TTL para evitar llamadas repetidas a BRouter / Open-Meteo al alternar controles
+const routeCache = new Map<string, { route: GeneratedRoute; expiresAt: number }>();
+const mountainAngleCache = new Map<string, { angles: number[]; expiresAt: number }>();
+const ROUTE_CACHE_TTL_MS = 20 * 60 * 1000;
+const RADAR_CACHE_TTL_MS = 30 * 60 * 1000;
+
+async function fetchJsonWithTimeout(
+  url: string,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<any | null> {
+  if (externalSignal?.aborted) return null;
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
 export interface CustomRouteWaypoints {
   startPoint?: [number, number] | null; // [lat, lng]
   viaPoints: [number, number][]; // array de [lat, lng] por donde se quiere pasar
@@ -115,7 +144,7 @@ function trimDeadEndSalientes(
     for (const [pLat, pLng] of protectedPointsLatLng) {
       const targetLonLat = [pLng, pLat];
       for (let idx = startIdx + 1; idx < endIdx; idx++) {
-        if (distMetersLonLat(cleaned[idx], targetLonLat) < 45) {
+        if (distMetersLonLat(cleaned[idx], targetLonLat) < 120) {
           return true;
         }
       }
@@ -151,6 +180,18 @@ function trimDeadEndSalientes(
         (stepLen1 > 6 && d1 <= 10) || (stepLen2 > 16 && d2 <= 14);
       if (!isUturnTip) continue;
 
+      // Verificar inversión real de rumbo (dot < -0.45) para distinguir un saliente de una curva abierta
+      const vxIn = cleaned[i][0] - cleaned[i - 1][0];
+      const vyIn = cleaned[i][1] - cleaned[i - 1][1];
+      const vxOut = cleaned[i + 1][0] - cleaned[i][0];
+      const vyOut = cleaned[i + 1][1] - cleaned[i][1];
+      const normIn = Math.hypot(vxIn, vyIn);
+      const normOut = Math.hypot(vxOut, vyOut);
+      if (normIn > 0 && normOut > 0) {
+        const dot = (vxIn * vxOut + vyIn * vyOut) / (normIn * normOut);
+        if (dot > -0.45 && d1 > 6) continue;
+      }
+
       let k = i - 1;
       let m = i + 1;
       // Avanzar en cremallera hacia atrás (k) y hacia delante (m) mientras ambos lados vayan por el mismo camino (<= 22m)
@@ -172,6 +213,13 @@ function trimDeadEndSalientes(
 
       // Proteger el tramo inicial/final de salida y llegada a casa (tallos de rutas tipo "lollipop")
       if (k < 12 && m > cleaned.length - 12) continue;
+
+      // Seguridad frente a horquillas de montaña reales (switchbacks):
+      // un saliente plano vuelve al mismo punto con idéntica cota; una horquilla gana o pierde >8m entre ramas
+      if (cleaned[k].length >= 3 && cleaned[m].length >= 3) {
+        const eleDelta = Math.abs(Number(cleaned[k][2]) - Number(cleaned[m][2]));
+        if (eleDelta > 8) continue;
+      }
 
       let spurLenM = 0;
       for (let s = k; s < m; s++) {
@@ -195,37 +243,46 @@ function trimDeadEndSalientes(
 
 /**
  * Consulta la elevación topográfica real (DEM / SRTM / Copernicus) para una lista de coordenadas
- * utilizando la API abierta de Open-Meteo Elevation.
+ * utilizando lotes paralelos de la API abierta de Open-Meteo Elevation.
  */
 async function fetchRealElevationForCoordinates(
-  coords: [number, number][] // [lat, lng]
+  coords: [number, number][], // [lat, lng]
+  signal?: AbortSignal
 ): Promise<number[] | null> {
   if (coords.length === 0) return null;
 
   try {
-    // Muestrear hasta 65 puntos distribuidos equitativamente a lo largo del track
-    const maxSamples = Math.min(65, coords.length);
-    const step = (coords.length - 1) / (maxSamples - 1);
+    // Muestrear hasta 160 puntos en bloques paralelos de 80 para conservar puertos y rampas reales
+    const maxSamples = Math.min(160, coords.length);
+    const step = maxSamples > 1 ? (coords.length - 1) / (maxSamples - 1) : 1;
     const sampledIndices: number[] = [];
     for (let i = 0; i < maxSamples; i++) {
       sampledIndices.push(Math.round(i * step));
     }
 
-    const lats = sampledIndices.map((idx) => coords[idx][0].toFixed(5)).join(',');
-    const lngs = sampledIndices.map((idx) => coords[idx][1].toFixed(5)).join(',');
+    const chunkSize = 80;
+    const chunkPromises: Promise<number[] | null>[] = [];
+    for (let start = 0; start < sampledIndices.length; start += chunkSize) {
+      const slice = sampledIndices.slice(start, start + chunkSize);
+      const lats = slice.map((idx) => coords[idx][0].toFixed(4)).join(',');
+      const lngs = slice.map((idx) => coords[idx][1].toFixed(4)).join(',');
+      const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
+      chunkPromises.push(
+        fetchJsonWithTimeout(url, 4500, signal).then((data) =>
+          Array.isArray(data?.elevation) && data.elevation.length === slice.length
+            ? (data.elevation as number[])
+            : null
+        )
+      );
+    }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4500);
+    const chunkResults = await Promise.all(chunkPromises);
+    if (chunkResults.some((c) => c === null)) {
+      return null;
+    }
 
-    const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeoutId);
-
-    if (!res.ok) return null;
-    const data = await res.json();
-    const rawElevations: number[] = data.elevation;
-
-    if (!Array.isArray(rawElevations) || rawElevations.length !== sampledIndices.length) {
+    const rawElevations = chunkResults.flat() as number[];
+    if (rawElevations.length !== sampledIndices.length) {
       return null;
     }
 
@@ -250,48 +307,48 @@ async function fetchRealElevationForCoordinates(
 
 /**
  * Escanea mediante radar topográfico (Open-Meteo Elevation DEM) las 12 direcciones
- * cardinales alrededor de un punto (lat, lng) y devuelve los ángulos (en radianes)
+ * cardinales alrededor de un punto (lat, lng) y devuelve ángulos separados >= 60°
  * ordenados de mayor a menor ganancia de altitud de montaña.
- * Permite que cualquier ruta de MTB o Trail priorice incursiones en los montes más altos cercanos.
  */
 async function findBestMountainAngles(
   centerLat: number,
   centerLng: number,
-  probeRadiusKm = 8.0
+  probeRadiusKm = 5.0,
+  signal?: AbortSignal
 ): Promise<number[]> {
   const defaultAngles = [0.85, 2.30, 3.80, 5.35];
+  const cacheKey = `${centerLat.toFixed(2)},${centerLng.toFixed(2)},${Math.round(probeRadiusKm)}`;
+  const cached = mountainAngleCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.angles;
+  }
+
   try {
     const latDelta = 1 / 111.0;
     const lngDelta = 1 / (111.0 * Math.cos((centerLat * Math.PI) / 180));
 
     const numDirections = 12;
-    const midKm = Math.max(3.5, probeRadiusKm * 0.55);
-    const farKm = Math.max(6.0, probeRadiusKm);
+    const midKm = Math.max(0.8, probeRadiusKm * 0.58);
+    const farKm = Math.max(1.5, probeRadiusKm * 1.12);
 
-    const lats: string[] = [centerLat.toFixed(5)];
-    const lngs: string[] = [centerLng.toFixed(5)];
+    const lats: string[] = [centerLat.toFixed(4)];
+    const lngs: string[] = [centerLng.toFixed(4)];
     const angles: number[] = [];
 
     for (let i = 0; i < numDirections; i++) {
       const theta = (i * 2 * Math.PI) / numDirections;
       angles.push(theta);
       // Muestra intermedia (pie de monte)
-      lats.push((centerLat + midKm * Math.sin(theta) * latDelta).toFixed(5));
-      lngs.push((centerLng + midKm * Math.cos(theta) * lngDelta).toFixed(5));
+      lats.push((centerLat + midKm * Math.sin(theta) * latDelta).toFixed(4));
+      lngs.push((centerLng + midKm * Math.cos(theta) * lngDelta).toFixed(4));
       // Muestra lejana (cumbre / sierra)
-      lats.push((centerLat + farKm * Math.sin(theta) * latDelta).toFixed(5));
-      lngs.push((centerLng + farKm * Math.cos(theta) * lngDelta).toFixed(5));
+      lats.push((centerLat + farKm * Math.sin(theta) * latDelta).toFixed(4));
+      lngs.push((centerLng + farKm * Math.cos(theta) * lngDelta).toFixed(4));
     }
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
     const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats.join(',')}&longitude=${lngs.join(',')}`;
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeoutId);
-
-    if (!res.ok) return defaultAngles;
-    const data = await res.json();
-    const elevations: number[] = data.elevation;
+    const data = await fetchJsonWithTimeout(url, 3500, signal);
+    const elevations: number[] = data?.elevation;
     if (!Array.isArray(elevations) || elevations.length < 1 + numDirections * 2) {
       return defaultAngles;
     }
@@ -311,7 +368,30 @@ async function findBestMountainAngles(
     }
 
     scoredAngles.sort((a, b) => b.score - a.score);
-    return scoredAngles.map((s) => s.angle);
+
+    // Supresión no-máxima angular (>= 60°) para que las variantes exploren sierras distintas
+    const distinctAngles: number[] = [];
+    const angleDiff = (a: number, b: number) => {
+      const d = Math.abs(a - b) % (2 * Math.PI);
+      return d > Math.PI ? 2 * Math.PI - d : d;
+    };
+    for (const candidate of scoredAngles) {
+      if (distinctAngles.every((chosen) => angleDiff(chosen, candidate.angle) >= 1.04)) {
+        distinctAngles.push(candidate.angle);
+      }
+    }
+    for (const candidate of scoredAngles) {
+      if (!distinctAngles.includes(candidate.angle)) {
+        distinctAngles.push(candidate.angle);
+      }
+    }
+
+    if (mountainAngleCache.size >= 40) {
+      const firstKey = mountainAngleCache.keys().next().value;
+      if (firstKey) mountainAngleCache.delete(firstKey);
+    }
+    mountainAngleCache.set(cacheKey, { angles: distinctAngles, expiresAt: Date.now() + RADAR_CACHE_TTL_MS });
+    return distinctAngles;
   } catch {
     return defaultAngles;
   }
@@ -331,7 +411,8 @@ export async function generateRealRoadLoop(
   targetDistanceKm: number,
   sport: SportType,
   seedVariant = 0,
-  customWaypoints?: CustomRouteWaypoints
+  customWaypoints?: CustomRouteWaypoints,
+  signal?: AbortSignal
 ): Promise<GeneratedRoute> {
   const profile = (sport === 'cycling' || sport === 'mtb') ? 'bike' : 'foot';
   const isMountainSport = sport === 'mtb' || sport === 'trail';
@@ -346,6 +427,14 @@ export async function generateRealRoadLoop(
   const viaPoints = customWaypoints?.viaPoints || [];
   const isPointToPoint = haversineDistanceKm(startLat, startLng, endLat, endLng) > 0.15;
   const hasCustomPoints = viaPoints.length > 0 || isPointToPoint;
+
+  // Caché rápida para evitar recalcular trazados idénticos al cambiar pestañas o ajustes
+  const viaKey = viaPoints.map(([la, ln]) => `${la.toFixed(4)},${ln.toFixed(4)}`).join(';');
+  const routeCacheKey = `${startLat.toFixed(4)},${startLng.toFixed(4)}|${endLat.toFixed(4)},${endLng.toFixed(4)}|${viaKey}|${sport}|${targetDistanceKm.toFixed(1)}|${seedVariant}`;
+  const cachedRouteEntry = routeCache.get(routeCacheKey);
+  if (cachedRouteEntry && cachedRouteEntry.expiresAt > Date.now()) {
+    return cachedRouteEntry.route;
+  }
 
   const latDeltaPerKm = 1 / 111.0;
   const lngDeltaPerKm = 1 / (111.0 * Math.cos((startLat * Math.PI) / 180));
@@ -366,16 +455,26 @@ export async function generateRealRoadLoop(
     terrainDescription = '80% Aceras, paseos peatonales y parques | 20% Calles tranquilas';
   }
 
-  // Si es deporte de montaña (MTB o Trail) fuera de los presets fijos de Xinzo o con puntos a medida,
-  // escanear el relieve real circundante para saber hacia dónde están las montañas más altas:
-  let detectedMountainAngles = [0.85, 2.30, 3.80, 5.35];
-  if (isMountainSport && (!isXinzoArea || hasCustomPoints)) {
+  // Diferir el escaneo de radar topográfico en modo puntos personalizados salvo que haga falta extender el bucle
+  let detectedMountainAngles: number[] | null = null;
+  const ensureMountainAngles = async (): Promise<number[]> => {
+    if (detectedMountainAngles) return detectedMountainAngles;
     const refLat = viaPoints.length > 0 ? viaPoints[viaPoints.length - 1][0] : startLat;
     const refLng = viaPoints.length > 0 ? viaPoints[viaPoints.length - 1][1] : startLng;
-    detectedMountainAngles = await findBestMountainAngles(refLat, refLng, Math.max(5.5, targetDistanceKm * 0.28));
+    detectedMountainAngles = await findBestMountainAngles(
+      refLat,
+      refLng,
+      Math.max(1.5, targetDistanceKm / 3.0),
+      signal
+    );
+    return detectedMountainAngles;
+  };
+
+  if (isMountainSport && !isXinzoArea && !hasCustomPoints) {
+    await ensureMountainAngles();
   }
 
-  // 1. CONSTRUCCIÓN DE WAYPOINTS PARA MTB Y TRAIL (INCURSIÓN EN MONTAÑA CON ESCALADO PROPORCIONAL A LA DISTANCIA)
+  // 1. CONSTRUCCIÓN DE WAYPOINTS PARA MTB Y TRAIL (INCURSIÓN EN MONTAÑA CON BUCLES ABIERTOS)
   const buildMountainWaypoints = (scaleFactor: number, seed: number): [number, number][] => {
     if (isXinzoArea) {
       const sector = XINZO_MOUNTAIN_SECTORS[seed % XINZO_MOUNTAIN_SECTORS.length];
@@ -384,13 +483,13 @@ export async function generateRealRoadLoop(
       const distToEntryKm = haversineDistanceKm(startLat, startLng, sector.entryLat, sector.entryLng);
       const stemRoundTripKm = distToEntryKm * 2.45;
 
-      // Si la distancia objetivo permite llegar a la falda del monte y hacer bucle en sus pistas forestales:
+      // Si la distancia objetivo permite llegar a la falda del monte y hacer bucle amplio en sus pistas forestales:
       if (targetDistanceKm >= stemRoundTripKm + 0.8) {
         const baseReach = Math.max(0.22, (targetDistanceKm - stemRoundTripKm) / 6.2);
         const reach = baseReach * scaleFactor;
         const apexLat = sector.entryLat + sector.dirLat * reach;
         const apexLng = sector.entryLng + sector.dirLng * reach;
-        const spreadFactor = Math.min(2.2, Math.max(0.35, reach));
+        const spreadFactor = Math.min(3.4, Math.max(0.45, reach));
 
         const m1: [number, number] = [
           apexLng + sector.perpLng * spreadFactor,
@@ -404,36 +503,36 @@ export async function generateRealRoadLoop(
         return [[startLng, startLat], m1, m2, [startLng, startLat]];
       }
 
-      // Para distancias manuales muy cortas (< 6.5 km) donde el pie de monte queda demasiado lejos,
-      // escalar directamente desde la ubicación de salida en dirección al sector de monte:
+      // Para distancias manuales cortas donde el pie de monte queda lejos, abrir bucle radial amplio (±0.40 rad):
       const baseAngle = Math.atan2(
         (sector.entryLat - startLat) / latDeltaPerKm,
         (sector.entryLng - startLng) / lngDeltaPerKm
       );
       const peakKm = Math.max(0.4, targetDistanceKm * 0.24 * scaleFactor);
       const wpPeak1: [number, number] = [
-        startLng + peakKm * Math.cos(baseAngle + 0.22) * lngDeltaPerKm,
-        startLat + peakKm * Math.sin(baseAngle + 0.22) * latDeltaPerKm,
+        startLng + peakKm * Math.cos(baseAngle + 0.40) * lngDeltaPerKm,
+        startLat + peakKm * Math.sin(baseAngle + 0.40) * latDeltaPerKm,
       ];
       const wpPeak2: [number, number] = [
-        startLng + (peakKm * 0.95) * Math.cos(baseAngle - 0.22) * lngDeltaPerKm,
-        startLat + (peakKm * 0.95) * Math.sin(baseAngle - 0.22) * latDeltaPerKm,
+        startLng + (peakKm * 0.95) * Math.cos(baseAngle - 0.40) * lngDeltaPerKm,
+        startLat + (peakKm * 0.95) * Math.sin(baseAngle - 0.40) * latDeltaPerKm,
       ];
 
       return [[startLng, startLat], wpPeak1, wpPeak2, [startLng, startLat]];
     }
 
-    const baseAngle = detectedMountainAngles[seed % Math.min(6, detectedMountainAngles.length)];
+    const activeAngles = detectedMountainAngles || [0.85, 2.30, 3.80, 5.35];
+    const baseAngle = activeAngles[seed % Math.min(6, activeAngles.length)];
     customRouteTitle = `${sport === 'mtb' ? 'Ruta BTT Incursión en Sierra' : 'Trail de Montaña'}`;
 
     const peakKm = Math.max(0.4, targetDistanceKm * 0.24 * scaleFactor);
     const wpPeak1: [number, number] = [
-      startLng + peakKm * Math.cos(baseAngle + 0.22) * lngDeltaPerKm,
-      startLat + peakKm * Math.sin(baseAngle + 0.22) * latDeltaPerKm,
+      startLng + peakKm * Math.cos(baseAngle + 0.40) * lngDeltaPerKm,
+      startLat + peakKm * Math.sin(baseAngle + 0.40) * latDeltaPerKm,
     ];
     const wpPeak2: [number, number] = [
-      startLng + (peakKm * 0.95) * Math.cos(baseAngle - 0.22) * lngDeltaPerKm,
-      startLat + (peakKm * 0.95) * Math.sin(baseAngle - 0.22) * latDeltaPerKm,
+      startLng + (peakKm * 0.95) * Math.cos(baseAngle - 0.40) * lngDeltaPerKm,
+      startLat + (peakKm * 0.95) * Math.sin(baseAngle - 0.40) * latDeltaPerKm,
     ];
 
     return [[startLng, startLat], wpPeak1, wpPeak2, [startLng, startLat]];
@@ -465,6 +564,7 @@ export async function generateRealRoadLoop(
   // Función auxiliar para consultar BRouter (especialista en pistas/senderos OSM: mtb, hiking-mountain, fastbike-lowtraffic)
   // con fallback automático a OSRM si BRouter no responde.
   const queryOsrm = async (waypointsLngLat: [number, number][]) => {
+    if (signal?.aborted) return null;
     const brouterProfile =
       sport === 'mtb'
         ? 'mtb'
@@ -472,48 +572,62 @@ export async function generateRealRoadLoop(
         ? 'hiking-mountain'
         : sport === 'cycling'
         ? 'fastbike-lowtraffic'
-        : 'shortest';
+        : 'hiking-beta';
 
     // 1. Intentar con BRouter (prioriza highway=track, highway=path y caminos de tierra frente a carreteras asfaltadas)
-    const fetchBrouter = async (pts: [number, number][]) => {
+    const fetchBrouter = async (pts: [number, number][]): Promise<{ feat: any | null; canNudge: boolean }> => {
+      if (signal?.aborted) return { feat: null, canNudge: false };
       const lonlats = pts
         .map(([lon, lat]) => `${lon.toFixed(6)},${lat.toFixed(6)}`)
         .join('|');
       const brouterUrl = `https://brouter.de/brouter?lonlats=${lonlats}&profile=${brouterProfile}&alternativeidx=0&format=geojson`;
+
       const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      signal?.addEventListener('abort', onExternalAbort, { once: true });
       const timeoutId = setTimeout(() => controller.abort(), 5500);
-      const res = await fetch(brouterUrl, { signal: controller.signal });
-      clearTimeout(timeoutId);
-      if (!res.ok) return null;
-      const data = await res.json();
-      return data?.features?.[0] || null;
+      try {
+        const res = await fetch(brouterUrl, { signal: controller.signal });
+        if (!res.ok) {
+          // Solo reintentar con nudge en fallos de encaje (400), nunca en saturación (429) o error de servidor (5xx)
+          return { feat: null, canNudge: res.status === 400 };
+        }
+        const data = await res.json();
+        const feat = data?.features?.[0] || null;
+        return { feat, canNudge: !feat };
+      } catch {
+        return { feat: null, canNudge: false };
+      } finally {
+        clearTimeout(timeoutId);
+        signal?.removeEventListener('abort', onExternalAbort);
+      }
     };
 
     try {
-      let feat = await fetchBrouter(waypointsLngLat);
-      // Si algún vértice intermedio cayó en medio del monte lejos de una pista mapeada (>250m),
-      // desplazar ligeramente los puntos intermedios (~350m) para enganchar la pista forestal más cercana en BRouter
-      if (!feat && waypointsLngLat.length > 2) {
+      const firstAttempt = await fetchBrouter(waypointsLngLat);
+      let feat = firstAttempt.feat;
+      // Si algún vértice intermedio cayó en medio del monte lejos de una pista mapeada,
+      // desplazar ligeramente los puntos intermedios (~350m) para enganchar la pista forestal más cercana
+      if (!feat && firstAttempt.canNudge && waypointsLngLat.length > 2 && !signal?.aborted) {
         const nudged = waypointsLngLat.map(([lon, lat], idx) => {
           if (idx === 0 || idx === waypointsLngLat.length - 1) return [lon, lat] as [number, number];
           return [lon + 0.0035, lat - 0.0030] as [number, number];
         });
-        feat = await fetchBrouter(nudged);
+        const retryAttempt = await fetchBrouter(nudged);
+        feat = retryAttempt.feat;
       }
 
       if (feat && feat.geometry?.coordinates?.length > 1) {
         const rawCoords: number[][] = feat.geometry.coordinates;
         const cleanedCoords = trimDeadEndSalientes(rawCoords, viaPoints);
+        const wasTrimmed = cleanedCoords.length < rawCoords.length;
         const rawLengthM = parseFloat(feat.properties?.['track-length']) || calcPolylineMeters(rawCoords);
-        const cleanedLengthM =
-          cleanedCoords.length < rawCoords.length
-            ? calcPolylineMeters(cleanedCoords)
-            : rawLengthM;
+        const cleanedLengthM = wasTrimmed
+          ? calcPolylineMeters(cleanedCoords)
+          : rawLengthM;
         const rawAscendM = parseFloat(feat.properties?.['filtered ascend']) || 0;
-        const filteredAscendM =
-          cleanedCoords.length < rawCoords.length && rawLengthM > 0
-            ? Math.round(rawAscendM * (cleanedLengthM / rawLengthM))
-            : rawAscendM;
+        // Si se recortaron salientes, recalcular desnivel con precisión desde las cotas SRTM filtradas del track limpio
+        const filteredAscendM = wasTrimmed ? undefined : rawAscendM;
 
         feat.geometry.coordinates = cleanedCoords;
 
@@ -566,24 +680,22 @@ export async function generateRealRoadLoop(
           brouterAscentM: filteredAscendM,
           brouterSurfaceBreakdown: surfaceBreakdown,
           offroadPct,
+          usedFallbackOsrm: false,
         };
       }
     } catch {
       // Continuar con fallback OSRM
     }
 
+    if (signal?.aborted) return null;
+
     // 2. Fallback: OSRM
     const coordString = waypointsLngLat
       .map(([lon, lat]) => `${lon.toFixed(6)},${lat.toFixed(6)}`)
       .join(';');
     const osrmUrl = `https://router.project-osrm.org/route/v1/${profile}/${coordString}?overview=full&geometries=geojson&steps=false`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6500);
-    const response = await fetch(osrmUrl, { signal: controller.signal });
-    clearTimeout(timeoutId);
-    if (!response.ok) return null;
-    const data = await response.json();
-    if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+    const data = await fetchJsonWithTimeout(osrmUrl, 6000, signal);
+    if (data?.code === 'Ok' && data.routes && data.routes.length > 0) {
       const route = data.routes[0];
       if (route.geometry?.coordinates?.length > 1) {
         const cleanedCoords = trimDeadEndSalientes(route.geometry.coordinates, viaPoints);
@@ -592,6 +704,7 @@ export async function generateRealRoadLoop(
           route.distance = calcPolylineMeters(cleanedCoords);
         }
       }
+      route.usedFallbackOsrm = true;
       return route;
     }
     return null;
@@ -648,8 +761,11 @@ export async function generateRealRoadLoop(
 
           // Elegir ángulo de incursión: en MTB/Trail hacia la mayor cota de montaña detectada;
           // en Carretera/Running perpendicular al último tramo
-          let extAngle = detectedMountainAngles[seedVariant % Math.min(4, detectedMountainAngles.length)];
-          if (!isMountainSport) {
+          let extAngle = 0.85;
+          if (isMountainSport) {
+            const angles = await ensureMountainAngles();
+            extAngle = angles[seedVariant % Math.min(4, angles.length)];
+          } else {
             const segAngle = Math.atan2(
               (lastPt[1] - prevPt[1]) / latDeltaPerKm,
               (lastPt[0] - prevPt[0]) / lngDeltaPerKm
@@ -704,52 +820,75 @@ export async function generateRealRoadLoop(
       }
     } else {
       // ============================================================================
-      // MODO BUCLE AUTOMÁTICO CON PRIORIDAD DE MONTAÑA (MTB/TRAIL) O COMARCAL (CARRETERA)
+      // MODO BUCLE AUTOMÁTICO CON EVALUACIÓN PARALELA + CALIBRACIÓN RÁPIDA (1-2 RTT)
       // ============================================================================
-      let currentMountainScale = 1.0;
-      let currentRoadRadius = Math.max(0.6, targetDistanceKm / (sport === 'cycling' ? 7.2 : 6.8));
-      let activeSeed = seedVariant;
+      const baseScale = 1.0;
+      const baseRoadRadius = Math.max(0.6, targetDistanceKm / (sport === 'cycling' ? 7.2 : 6.8));
 
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const waypoints = isMountainSport
-          ? buildMountainWaypoints(currentMountainScale, activeSeed)
-          : buildRoadWaypoints(currentRoadRadius, activeSeed);
+      const scoreCandidate = (r: any): number => {
+        const distKm = (r?.distance || 0) / 1000;
+        const errPct = Math.abs(distKm - targetDistanceKm) / Math.max(1, targetDistanceKm);
+        const offroadBonus = isMountainSport && typeof r?.offroadPct === 'number' ? r.offroadPct * 0.25 : 0;
+        return errPct * 100 - offroadBonus;
+      };
 
-        const route = await queryOsrm(waypoints);
-        if (route) {
-          const distKm = route.distance / 1000;
-          if (
-            !bestRouteData ||
-            Math.abs(distKm - targetDistanceKm) < Math.abs(bestRouteData.distance / 1000 - targetDistanceKm)
-          ) {
-            bestRouteData = route;
+      const candidateWaypoints = isMountainSport
+        ? [
+            { scale: baseScale, seed: seedVariant, wps: buildMountainWaypoints(baseScale, seedVariant) },
+            {
+              scale: 0.78,
+              seed: !isXinzoArea ? seedVariant + 1 : seedVariant,
+              wps: buildMountainWaypoints(0.78, !isXinzoArea ? seedVariant + 1 : seedVariant),
+            },
+          ]
+        : [
+            { scale: baseRoadRadius, seed: seedVariant, wps: buildRoadWaypoints(baseRoadRadius, seedVariant) },
+          ];
+
+      const parallelResults = await Promise.allSettled(
+        candidateWaypoints.map(async (cand) => ({
+          cand,
+          route: await queryOsrm(cand.wps),
+        }))
+      );
+
+      let chosenScaleOrRadius = isMountainSport ? baseScale : baseRoadRadius;
+      let chosenSeed = seedVariant;
+      let bestScore = Infinity;
+
+      for (const res of parallelResults) {
+        if (res.status === 'fulfilled' && res.value.route) {
+          const r = res.value.route;
+          const sc = scoreCandidate(r);
+          if (!bestRouteData || sc < bestScore) {
+            bestRouteData = r;
+            bestScore = sc;
+            chosenScaleOrRadius = res.value.cand.scale;
+            chosenSeed = res.value.cand.seed;
           }
+        }
+      }
 
-          // Si en el primer intento fuera de Xinzo el rodeo cruza un cañón/río (>1.85x) o tiene poco porcentaje de tierra (<55%),
-          // probamos el siguiente sector de montaña detectado por el radar topográfico
-          if (
-            !isXinzoArea &&
-            isMountainSport &&
-            attempt === 0 &&
-            (distKm > targetDistanceKm * 1.85 || (typeof route.offroadPct === 'number' && route.offroadPct < 55))
-          ) {
-            activeSeed = activeSeed + 1;
-            bestRouteData = route;
-            continue;
-          }
-
-          // Si la distancia calculada está dentro del 8% de la distancia objetivo, la aceptamos
-          const diffPct = Math.abs(distKm - targetDistanceKm) / targetDistanceKm;
-          if (diffPct <= 0.08) {
-            break;
-          }
-
-          // Corregir la escala para el siguiente intento
+      // Un único ajuste fino si la distancia se desvía > 8%
+      if (bestRouteData && !signal?.aborted) {
+        const distKm = bestRouteData.distance / 1000;
+        const diffPct = Math.abs(distKm - targetDistanceKm) / targetDistanceKm;
+        if (diffPct > 0.08 && distKm > 0.2) {
           const correction = targetDistanceKm / distKm;
-          if (isMountainSport) {
-            currentMountainScale = Math.max(0.08, currentMountainScale * Math.pow(correction, 0.9));
-          } else {
-            currentRoadRadius = Math.max(0.4, currentRoadRadius * Math.pow(correction, 0.9));
+          const refinedScaleOrRadius = isMountainSport
+            ? Math.max(0.08, chosenScaleOrRadius * Math.pow(correction, 0.9))
+            : Math.max(0.4, chosenScaleOrRadius * Math.pow(correction, 0.9));
+
+          const refinedWps = isMountainSport
+            ? buildMountainWaypoints(refinedScaleOrRadius, chosenSeed)
+            : buildRoadWaypoints(refinedScaleOrRadius, chosenSeed);
+
+          const refinedRoute = await queryOsrm(refinedWps);
+          if (refinedRoute) {
+            const refinedDistKm = refinedRoute.distance / 1000;
+            if (Math.abs(refinedDistKm - targetDistanceKm) < Math.abs(distKm - targetDistanceKm)) {
+              bestRouteData = refinedRoute;
+            }
           }
         }
       }
@@ -762,6 +901,8 @@ export async function generateRealRoadLoop(
 
       if (bestRouteData.brouterSurfaceBreakdown) {
         terrainDescription = bestRouteData.brouterSurfaceBreakdown;
+      } else if (bestRouteData.usedFallbackOsrm) {
+        terrainDescription = 'Enlace vial alternativo (fallback OSRM — comprobar pistas locales)';
       }
 
       let paceMinPerKm = 5.2;
@@ -776,7 +917,7 @@ export async function generateRealRoadLoop(
       const hasEmbedded3dEle = rawCoords.length > 0 && rawCoords[0].length >= 3 && typeof rawCoords[0][2] === 'number';
       const realElevations = hasEmbedded3dEle
         ? rawCoords.map((c) => Math.round(Number(c[2])))
-        : await fetchRealElevationForCoordinates(coords);
+        : await fetchRealElevationForCoordinates(coords, signal);
 
       const points: RoutePoint[] = [];
       const elevationProfile: { distanceKm: number; elevationM: number }[] = [];
@@ -871,7 +1012,7 @@ export async function generateRealRoadLoop(
       const name = `${baseName} ${actualDistanceKm}k`;
       const gpxContent = buildGpxXml(name, points);
 
-      return {
+      const generated: GeneratedRoute = {
         id: `route-real-${sport}-${actualDistanceKm}k-${seedVariant}`,
         name,
         sport,
@@ -883,6 +1024,14 @@ export async function generateRealRoadLoop(
         elevationProfile,
         gpxContent,
       };
+
+      if (routeCache.size >= 40) {
+        const oldestKey = routeCache.keys().next().value;
+        if (oldestKey) routeCache.delete(oldestKey);
+      }
+      routeCache.set(routeCacheKey, { route: generated, expiresAt: Date.now() + ROUTE_CACHE_TTL_MS });
+
+      return generated;
     }
   } catch (err) {
     console.warn('Error en cálculo OSRM, recurriendo al trazado geométrico:', err);

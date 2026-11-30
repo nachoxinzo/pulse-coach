@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { GearItem, GearComponent } from '@/types';
 
-export function GearTracker() {
+export function GearTracker({ isAuthenticated = true }: { isAuthenticated?: boolean }) {
   const [gearList, setGearList] = useState<GearItem[]>([]);
   const [activeTab, setActiveTab] = useState<'all' | 'shoes' | 'bikes'>('all');
   const [showRetired, setShowRetired] = useState<boolean>(false);
@@ -56,22 +56,23 @@ export function GearTracker() {
       // Fallback
     }
 
-    // Si no hay datos locales, sincronizar automáticamente con Garmin
-    if (!hasLocalData) {
+    // Si no hay datos locales y hay sesión autenticada, sincronizar con Garmin
+    if (!hasLocalData && isAuthenticated) {
       handleSyncGarmin(false);
     }
-  }, []);
+  }, [isAuthenticated]);
 
   const saveGear = (updated: GearItem[]) => {
     setGearList(updated);
     try {
       localStorage.setItem('pulse_gear_items', JSON.stringify(updated));
-      // También persistir en el backend API
-      fetch('/api/garmin/gear', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gear: updated }),
-      }).catch(err => console.warn('Aviso guardando en API:', err));
+      if (isAuthenticated) {
+        fetch('/api/garmin/gear', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ gear: updated }),
+        }).catch(err => console.warn('Aviso guardando en API:', err));
+      }
     } catch {
       // Fallback
     }
