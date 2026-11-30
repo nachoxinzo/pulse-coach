@@ -374,6 +374,12 @@ export default function Home() {
         isOpen={isSyncModalOpen}
         onClose={() => setIsSyncModalOpen(false)}
         initialTab={syncModalTab}
+        isAuthenticated={Boolean(currentUser)}
+        onOpenAuth={() => {
+          setIsSyncModalOpen(false);
+          setAuthModalMode('login');
+          setIsAuthModalOpen(true);
+        }}
         onSyncSuccess={() => loadUserData()}
       />
 

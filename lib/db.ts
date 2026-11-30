@@ -568,4 +568,50 @@ export async function getUserGarminTokens(userId: string): Promise<string | null
   return decryptSecret(String(res.rows[0].garmin_tokens_encrypted));
 }
 
+/**
+ * Elimina los tokens OAuth de Garmin almacenados para un usuario específico.
+ */
+export async function deleteUserGarminTokens(userId: string): Promise<void> {
+  const db = getDb();
+  await initDb();
+  await db.execute({
+    sql: 'UPDATE users SET garmin_tokens_encrypted = NULL WHERE id = ?',
+    args: [userId],
+  });
+}
+
+/**
+ * Comprueba si el usuario tiene tokens OAuth de Garmin válidos y descifrables.
+ */
+export async function getUserGarminConnectionStatus(
+  userId: string
+): Promise<{ connected: boolean; needsReconnect: boolean }> {
+  const db = getDb();
+  await initDb();
+  const res = await db.execute({
+    sql: 'SELECT garmin_tokens_encrypted FROM users WHERE id = ?',
+    args: [userId],
+  });
+
+  if (res.rows.length === 0 || !res.rows[0].garmin_tokens_encrypted) {
+    return { connected: false, needsReconnect: false };
+  }
+
+  const { decryptSecret } = await import('./auth');
+  const decrypted = decryptSecret(String(res.rows[0].garmin_tokens_encrypted));
+  if (!decrypted) {
+    return { connected: false, needsReconnect: true };
+  }
+
+  try {
+    const parsed = JSON.parse(decrypted);
+    if (parsed && (parsed.oauth1 || parsed.oauth2)) {
+      return { connected: true, needsReconnect: false };
+    }
+    return { connected: false, needsReconnect: true };
+  } catch {
+    return { connected: false, needsReconnect: true };
+  }
+}
+
 

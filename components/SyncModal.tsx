@@ -13,7 +13,12 @@ import {
   Bike, 
   Sparkles,
   ArrowRight,
-  Info
+  Info,
+  Lock,
+  Mail,
+  KeyRound,
+  LogIn,
+  Unlink
 } from 'lucide-react';
 import { parseGpxXml } from '@/lib/gpx-parser';
 import { encodePolyline, simplifyCoordinates } from '@/lib/polyline';
@@ -24,15 +29,32 @@ interface SyncModalProps {
   onClose: () => void;
   onSyncSuccess?: () => void;
   initialTab?: 'garmin' | 'coros' | 'igpsport' | 'strava';
+  isAuthenticated?: boolean;
+  onOpenAuth?: () => void;
 }
 
 type TabType = 'garmin' | 'coros' | 'igpsport' | 'strava';
+type GarminConnectionStatus = 'idle' | 'loading' | 'connected' | 'disconnected' | 'needs_reconnect';
 
-export function SyncModal({ isOpen, onClose, onSyncSuccess, initialTab = 'coros' }: SyncModalProps) {
+export function SyncModal({
+  isOpen,
+  onClose,
+  onSyncSuccess,
+  initialTab = 'coros',
+  isAuthenticated = false,
+  onOpenAuth,
+}: SyncModalProps) {
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [isSyncingGarmin, setIsSyncingGarmin] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+
+  const [garminStatus, setGarminStatus] = useState<GarminConnectionStatus>('idle');
+  const [garminEmail, setGarminEmail] = useState('');
+  const [garminPassword, setGarminPassword] = useState('');
+  const [isConnectingGarmin, setIsConnectingGarmin] = useState(false);
+  const [mfaTicket, setMfaTicket] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
 
   useEffect(() => {
     if (initialTab) {
@@ -40,7 +62,142 @@ export function SyncModal({ isOpen, onClose, onSyncSuccess, initialTab = 'coros'
     }
   }, [initialTab]);
 
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'garmin') return;
+    if (!isAuthenticated) {
+      setGarminStatus('disconnected');
+      setMfaTicket(null);
+      setMfaCode('');
+      return;
+    }
+
+    const controller = new AbortController();
+    setGarminStatus('loading');
+
+    fetch('/api/garmin/connect', { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) {
+          return { connected: false, needsReconnect: false };
+        }
+        return res.json();
+      })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data?.connected) {
+          setGarminStatus('connected');
+        } else if (data?.needsReconnect) {
+          setGarminStatus('needs_reconnect');
+        } else {
+          setGarminStatus('disconnected');
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setGarminStatus('disconnected');
+        }
+      });
+
+    return () => controller.abort();
+  }, [isOpen, activeTab, isAuthenticated]);
+
   if (!isOpen) return null;
+
+  const handleGarminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      onOpenAuth?.();
+      return;
+    }
+
+    setIsConnectingGarmin(true);
+    setSyncStatusMsg('Conectando de forma segura con Garmin Connect...');
+    const passwordToSend = garminPassword;
+    setGarminPassword('');
+
+    try {
+      const res = await fetch('/api/garmin/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'login',
+          email: garminEmail.trim(),
+          password: passwordToSend,
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.connected) {
+        setGarminStatus('connected');
+        setMfaTicket(null);
+        setMfaCode('');
+        setSyncStatusMsg(data.message || 'Cuenta de Garmin Connect vinculada correctamente.');
+      } else if (data.mfaRequired && data.mfaTicket) {
+        setMfaTicket(data.mfaTicket);
+        setMfaCode('');
+        setSyncStatusMsg(
+          data.message ||
+            'Garmin solicita tu código de verificación en dos pasos (2FA/MFA). Revisa tu correo o SMS e introdúcelo.'
+        );
+      } else {
+        setSyncStatusMsg(`Aviso: ${data.error || 'No se pudo iniciar sesión en Garmin Connect.'}`);
+      }
+    } catch {
+      setSyncStatusMsg('Error de red al intentar vincular tu cuenta de Garmin Connect.');
+    } finally {
+      setIsConnectingGarmin(false);
+    }
+  };
+
+  const handleGarminMfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaTicket) return;
+
+    setIsConnectingGarmin(true);
+    setSyncStatusMsg('Verificando código 2FA con Garmin Connect...');
+    try {
+      const res = await fetch('/api/garmin/connect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'mfa',
+          mfaTicket,
+          code: mfaCode.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (data.success && data.connected) {
+        setGarminStatus('connected');
+        setMfaTicket(null);
+        setMfaCode('');
+        setSyncStatusMsg(data.message || 'Cuenta de Garmin Connect vinculada correctamente.');
+      } else {
+        setSyncStatusMsg(`Aviso: ${data.error || 'Código MFA no válido o caducado.'}`);
+      }
+    } catch {
+      setSyncStatusMsg('Error de red al verificar el código MFA de Garmin.');
+    } finally {
+      setIsConnectingGarmin(false);
+    }
+  };
+
+  const handleGarminDisconnect = async () => {
+    setIsConnectingGarmin(true);
+    try {
+      const res = await fetch('/api/garmin/connect', { method: 'DELETE' });
+      const data = await res.json();
+      if (data.success) {
+        setGarminStatus('disconnected');
+        setMfaTicket(null);
+        setMfaCode('');
+        setSyncStatusMsg(data.message || 'Cuenta de Garmin Connect desconectada.');
+      } else {
+        setSyncStatusMsg(`Aviso: ${data.error || 'No se pudo desconectar la cuenta de Garmin.'}`);
+      }
+    } catch {
+      setSyncStatusMsg('Error de red al desconectar la cuenta de Garmin.');
+    } finally {
+      setIsConnectingGarmin(false);
+    }
+  };
 
   const handleSyncRealGarmin = async () => {
     setIsSyncingGarmin(true);
@@ -335,35 +492,199 @@ export function SyncModal({ isOpen, onClose, onSyncSuccess, initialTab = 'coros'
         {/* CONTENIDO PESTAÑA: GARMIN CONNECT */}
         {activeTab === 'garmin' && (
           <div className="space-y-3.5">
-            <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/50 dark:bg-sky-950/20 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-sky-600 animate-pulse" />
-                  <span className="text-xs font-bold text-slate-900 dark:text-white">Garmin Connect Cloud Sync</span>
+            {!isAuthenticated && (
+              <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-800/80 bg-amber-50/60 dark:bg-amber-950/20 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">Garmin Connect Cloud Sync</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-200 bg-amber-100 dark:bg-amber-900/60 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
+                    Inicia sesión primero
+                  </span>
                 </div>
-                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800">
-                  Sesión Conectada
-                </span>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Inicia sesión primero en Pulse Coach para guardar y cifrar tus credenciales OAuth de Garmin Connect de forma exclusiva en tu cuenta.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth?.()}
+                  className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-[#1F4E35] hover:bg-[#163826] text-white text-xs font-bold transition-all shadow-xs active:scale-[0.98]"
+                >
+                  <LogIn className="w-4 h-4 text-white" />
+                  <span>Iniciar sesión en Pulse Coach</span>
+                </button>
               </div>
+            )}
 
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Descarga tus actividades reales registradas en tu reloj o dispositivo Garmin (pulsaciones, potencia, cadencia, GPS y desnivel).
-              </p>
+            {isAuthenticated && garminStatus === 'loading' && (
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex items-center justify-center gap-2 text-xs text-slate-600 dark:text-slate-300 min-h-[120px]">
+                <RefreshCw className="w-4 h-4 animate-spin text-[#1F4E35] dark:text-[#52B788]" />
+                <span>Comprobando conexión con Garmin Connect...</span>
+              </div>
+            )}
 
-              <button
-                type="button"
-                onClick={handleSyncRealGarmin}
-                disabled={isSyncingGarmin}
-                className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition-all shadow-xs touch-target active:scale-[0.98] disabled:opacity-60"
-              >
-                {isSyncingGarmin ? (
-                  <RefreshCw className="w-4 h-4 animate-spin text-white" />
+            {isAuthenticated && garminStatus !== 'loading' && garminStatus !== 'connected' && (
+              <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/50 dark:bg-sky-950/20 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Watch className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">Vincular Garmin Connect</span>
+                  </div>
+                  <span
+                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                      garminStatus === 'needs_reconnect'
+                        ? 'text-amber-800 dark:text-amber-200 bg-amber-100 dark:bg-amber-900/60 border-amber-200 dark:border-amber-800'
+                        : 'text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {garminStatus === 'needs_reconnect' ? 'Reconexión requerida' : 'Sin vincular'}
+                  </span>
+                </div>
+
+                {!mfaTicket ? (
+                  <form onSubmit={handleGarminLogin} className="space-y-3">
+                    <div className="space-y-1">
+                      <label htmlFor="garmin-email" className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                        <Mail className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Correo de Garmin Connect</span>
+                      </label>
+                      <input
+                        id="garmin-email"
+                        type="email"
+                        required
+                        value={garminEmail}
+                        onChange={(e) => setGarminEmail(e.target.value)}
+                        placeholder="tu-correo@ejemplo.com"
+                        className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-base sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label htmlFor="garmin-password" className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                        <KeyRound className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Contraseña de Garmin</span>
+                      </label>
+                      <input
+                        id="garmin-password"
+                        type="password"
+                        autoComplete="off"
+                        required
+                        value={garminPassword}
+                        onChange={(e) => setGarminPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-base sm:text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isConnectingGarmin}
+                      className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-[#1F4E35] hover:bg-[#163826] text-white text-xs font-bold transition-all shadow-xs active:scale-[0.98] disabled:opacity-60"
+                    >
+                      {isConnectingGarmin ? (
+                        <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                      ) : (
+                        <Watch className="w-4 h-4 text-white" />
+                      )}
+                      <span>{isConnectingGarmin ? 'Conectando con Garmin...' : 'Conectar con Garmin Connect'}</span>
+                    </button>
+
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed flex items-start gap-1.5">
+                      <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                      <span>Tu contraseña solo se envía a Garmin para obtener tokens OAuth cifrados con AES-256-GCM; nunca se guarda.</span>
+                    </p>
+                  </form>
                 ) : (
-                  <Watch className="w-4 h-4 text-white" />
+                  <form onSubmit={handleGarminMfaSubmit} className="space-y-3">
+                    <div className="space-y-1">
+                      <label htmlFor="garmin-mfa" className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                        <KeyRound className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                        <span>Código de verificación (2FA / MFA)</span>
+                      </label>
+                      <input
+                        id="garmin-mfa"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        required
+                        value={mfaCode}
+                        onChange={(e) => setMfaCode(e.target.value)}
+                        placeholder="123456"
+                        className="w-full min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-base sm:text-xs tracking-widest focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={isConnectingGarmin}
+                        className="flex-1 min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-[#1F4E35] hover:bg-[#163826] text-white text-xs font-bold transition-all shadow-xs active:scale-[0.98] disabled:opacity-60"
+                      >
+                        {isConnectingGarmin ? (
+                          <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                        ) : (
+                          <CheckCircle2 className="w-4 h-4 text-white" />
+                        )}
+                        <span>{isConnectingGarmin ? 'Verificando...' : 'Verificar código y vincular'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMfaTicket(null);
+                          setMfaCode('');
+                        }}
+                        className="min-h-[44px] px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        Volver
+                      </button>
+                    </div>
+                  </form>
                 )}
-                <span>{isSyncingGarmin ? 'Sincronizando con Garmin...' : 'Descargar Mis Actividades Reales'}</span>
-              </button>
-            </div>
+              </div>
+            )}
+
+            {isAuthenticated && garminStatus === 'connected' && (
+              <div className="p-4 rounded-xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/50 dark:bg-sky-950/20 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 animate-pulse" />
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">Garmin Connect Cloud Sync</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
+                    Sesión Conectada
+                  </span>
+                </div>
+
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Descarga tus actividades reales registradas en tu reloj o dispositivo Garmin (pulsaciones, potencia, cadencia, GPS y desnivel).
+                </p>
+
+                <button
+                  type="button"
+                  onClick={handleSyncRealGarmin}
+                  disabled={isSyncingGarmin || isConnectingGarmin}
+                  className="w-full min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition-all shadow-xs active:scale-[0.98] disabled:opacity-60"
+                >
+                  {isSyncingGarmin ? (
+                    <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                  ) : (
+                    <Watch className="w-4 h-4 text-white" />
+                  )}
+                  <span>{isSyncingGarmin ? 'Sincronizando con Garmin...' : 'Descargar Mis Actividades Reales'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleGarminDisconnect}
+                  disabled={isConnectingGarmin || isSyncingGarmin}
+                  className="w-full min-h-[44px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-200 dark:hover:border-rose-900 text-xs font-semibold transition-colors disabled:opacity-60"
+                >
+                  <Unlink className="w-3.5 h-3.5" />
+                  <span>Desconectar / Cambiar cuenta Garmin</span>
+                </button>
+              </div>
+            )}
 
             <div className="p-3 bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
               <strong className="text-slate-700 dark:text-slate-200 block mb-0.5">Transferencia de Rutas:</strong>
