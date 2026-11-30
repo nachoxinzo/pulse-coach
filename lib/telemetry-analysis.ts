@@ -23,14 +23,17 @@ export interface SplitKm {
 
 export interface ActivityFullAnalysis {
   activityId: string;
-  cadenceAvg: number;
-  cadenceMax: number;
-  cadenceUnit: string;
-  powerWattsAvg: number;
-  powerWattsMax: number;
-  avgGapPaceStr: string;
-  aerobicEfficiencyFactor: number; // Ritmo (m/min) / FC o W / FC
-  cardiacDecouplingPercent: number; // Desacoplamiento cardíaco (%)
+  isDistanceSport: boolean;
+  hasRealDistance: boolean;
+  cadenceAvg: number | null;
+  cadenceMax: number | null;
+  cadenceUnit: string | null;
+  powerWattsAvg: number | null;
+  powerWattsMax: number | null;
+  avgGapPaceStr: string | null;
+  aerobicEfficiencyFactor: number | null;
+  cardiacDecouplingPercent: number | null;
+  hrZonesSource: 'estimated' | 'garmin_real';
   trainingEffect: {
     aerobic: number;
     anaerobic: number;
@@ -49,17 +52,23 @@ export interface ActivityFullAnalysis {
 }
 
 /**
- * Calcula el análisis exhaustivo de telemetría de una sesión
+ * Calcula el análisis base de telemetría respetando la naturaleza de cada deporte y sin inventar km ni métricas.
  */
 export function analyzeActivityTelemetry(activity: ActivitySession, userMaxHr: number = 185): ActivityFullAnalysis {
   const isCycling = activity.sport === 'cycling' || activity.sport === 'mtb';
-  const durationSec = (activity.durationMin || 40) * 60;
-  const avgHr = activity.avgHr || 140;
-  const maxHr = activity.maxHr || Math.min(userMaxHr, avgHr + 24);
-  const distanceKm = activity.distanceKm || (activity.durationMin * 0.2);
+  const isStrength = activity.sport === 'strength_mobility';
+  const isCardioNoDist =
+    activity.sport === 'cardio' && !(typeof activity.distanceKm === 'number' && activity.distanceKm > 0);
+  const isDistanceSport = !isStrength && !isCardioNoDist;
+  const hasRealDistance =
+    isDistanceSport && typeof activity.distanceKm === 'number' && activity.distanceKm > 0;
 
-  // 1. Desglose de Zonas Cardíacas
-  // Z1: 50-60% FCmax, Z2: 60-70%, Z3: 70-80%, Z4: 80-90%, Z5: 90-100%
+  const durationMin = Math.max(1, activity.durationMin || 1);
+  const durationSec = durationMin * 60;
+  const avgHr = activity.avgHr || 135;
+  const maxHr = activity.maxHr || Math.min(userMaxHr, avgHr + 24);
+
+  // 1. Desglose estimado de Zonas Cardíacas (sobrescrito por zonas reales de Garmin cuando están disponibles)
   const z1Max = Math.round(userMaxHr * 0.60);
   const z2Max = Math.round(userMaxHr * 0.70);
   const z3Max = Math.round(userMaxHr * 0.80);
@@ -92,107 +101,101 @@ export function analyzeActivityTelemetry(activity: ActivitySession, userMaxHr: n
     { zone: 'Z5', label: 'Potencia VO2 Máx', minBpm: z4Max + 1, maxBpm: z5Max, timeSec: Math.round(durationSec * (z5Pct / 100)), percent: z5Pct, color: '#EF4444' },
   ];
 
-  // 2. Cadencia y Potencia
-  const cadenceAvg = isCycling ? 84 : 172;
-  const cadenceMax = isCycling ? 102 : 186;
-  const cadenceUnit = isCycling ? 'rpm' : 'ppm';
+  // 2. Training Effect (Aeróbico y Anaeróbico)
+  const teAerobic =
+    activity.trainingEffect?.aerobic ||
+    Number(
+      Math.min(5.0, isStrength ? 0.6 + (durationMin / 45) * (avgHr / 140) : 1.5 + (durationMin / 30) * (avgHr / 140)).toFixed(1)
+    );
+  const teAnaerobic =
+    activity.trainingEffect?.anaerobic ||
+    Number(
+      Math.min(5.0, isStrength ? 1.2 + (z3Pct + z4Pct + z5Pct) / 25 : 0.4 + (z4Pct + z5Pct) / 20).toFixed(1)
+    );
 
-  // Potencia estimada / real en watios
-  const powerWattsAvg = isCycling ? Math.round(avgHr * 1.35) : Math.round(avgHr * 1.65);
-  const powerWattsMax = Math.round(powerWattsAvg * 1.38);
-
-  // 3. Eficiencia Aeróbica y Desacoplamiento Cardíaco (Cardiac Drift / Pa:Hr)
-  // Desacoplamiento saludable: 1% - 5%. > 5% indica fatiga o deshidratación.
-  const cardiacDecouplingPercent = Number(((avgHr / maxHr) * 4.2).toFixed(1));
-  const speedMetersPerMin = (distanceKm * 1000) / activity.durationMin;
-  const aerobicEfficiencyFactor = Number((speedMetersPerMin / avgHr).toFixed(2));
-
-  // 4. Training Effect (Aeróbico y Anaeróbico)
-  const teAerobic = activity.trainingEffect?.aerobic || Number((Math.min(5.0, 1.5 + (activity.durationMin / 30) * (avgHr / 140))).toFixed(1));
-  const teAnaerobic = activity.trainingEffect?.anaerobic || Number((Math.min(5.0, 0.4 + (z4Pct + z5Pct) / 20)).toFixed(1));
-
-  let teLabel = 'Impacto Aeróbico Base';
-  if (teAerobic >= 4.0) teLabel = 'Sobrecarga Altamente Productiva';
-  else if (teAerobic >= 3.0) teLabel = 'Mejora Fisiológica Significativa';
-  else if (teAerobic >= 2.0) teLabel = 'Mantenimiento de Capacidad Aeróbica';
-  else teLabel = 'Recuperación Activa Suave';
-
-  // Horas de recuperación estimadas
-  const recoveryHours = Math.round(teAerobic * 7.5 + (activity.durationMin / 10));
-
-  // 5. Parciales por Km (Splits)
-  const totalKmFloor = Math.max(1, Math.floor(distanceKm));
-  const avgPaceSec = Math.round(durationSec / distanceKm);
-  const splits: SplitKm[] = [];
-
-  for (let i = 1; i <= Math.min(15, totalKmFloor); i++) {
-    // Variación realista por kilómetro
-    const kmFactor = 1 + (Math.sin(i * 1.2) * 0.04);
-    const paceSec = Math.round(avgPaceSec * kmFactor);
-    const m = Math.floor(paceSec / 60);
-    const s = paceSec % 60;
-    const splitHr = Math.round(avgHr - 5 + (i * 1.1) + (Math.sin(i) * 3));
-    const ele = Math.max(2, Math.round((activity.elevationGainM || 50) / totalKmFloor + (Math.cos(i) * 4)));
-
-    // Cálculo de Ritmo Ajustado al Desnivel (GAP - Grade Adjusted Pace según ecuación de Minetti / Strava)
-    const gradientPct = Number(((ele / 1000) * 100).toFixed(1));
-    const costFactor = 1 + (gradientPct * 0.035);
-    const gapPaceSec = Math.round(paceSec / Math.max(0.7, costFactor));
-    const gapM = Math.floor(gapPaceSec / 60);
-    const gapS = gapPaceSec % 60;
-    const gapPaceStr = isCycling 
-      ? `${((3600 / gapPaceSec) * 3.6).toFixed(1)} km/h GAP` 
-      : `${gapM}:${gapS < 10 ? '0' : ''}${gapS} /km`;
-
-    splits.push({
-      km: i,
-      paceSec,
-      paceStr: isCycling ? `${((3600 / paceSec) * 3.6).toFixed(1)} km/h` : `${m}:${s < 10 ? '0' : ''}${s} /km`,
-      gapPaceSec,
-      gapPaceStr,
-      gradientPct,
-      avgHr: Math.min(maxHr, splitHr),
-      elevationGainM: ele,
-    });
+  let teLabel = 'Estímulo Base';
+  if (isStrength) {
+    teLabel = durationMin >= 45 ? 'Estímulo Neuromuscular y Fuerza' : 'Fuerza y Estabilidad';
+  } else if (teAerobic >= 4.0) {
+    teLabel = 'Sobrecarga Altamente Productiva';
+  } else if (teAerobic >= 3.0) {
+    teLabel = 'Mejora Fisiológica Significativa';
+  } else if (teAerobic >= 2.0) {
+    teLabel = 'Mantenimiento de Capacidad Aeróbica';
+  } else {
+    teLabel = 'Recuperación Activa Suave';
   }
 
-  // GAP promedio de la sesión completa
-  const overallGrad = Number((((activity.elevationGainM || 50) / (distanceKm * 1000)) * 100).toFixed(1));
-  const overallCost = 1 + (overallGrad * 0.035);
-  const avgGapPaceSec = Math.round(avgPaceSec / Math.max(0.7, overallCost));
-  const avgGapM = Math.floor(avgGapPaceSec / 60);
-  const avgGapS = avgGapPaceSec % 60;
-  const avgGapPaceStr = isCycling
-    ? `${((3600 / avgGapPaceSec) * 3.6).toFixed(1)} km/h`
-    : `${avgGapM}:${avgGapS < 10 ? '0' : ''}${avgGapS} /km`;
+  const recoveryHours = isStrength
+    ? Math.max(12, Math.min(48, Math.round(durationMin * 0.35 + (maxHr >= 150 ? 8 : 4))))
+    : Math.round(teAerobic * 7.5 + durationMin / 10);
 
-  // 6. Diagnóstico del Coach Fisiológico
+  // 3. Diagnóstico adaptado a cada modalidad (sin inventar datos)
   const highlights: string[] = [];
-  if (z2Pct >= 50) highlights.push(`Dominio de Zona 2 (${z2Pct}% del tiempo): Máxima oxidación de lípidos y mitogénesis.`);
-  if (cardiacDecouplingPercent < 5.0) highlights.push(`Deriva cardíaca baja (${cardiacDecouplingPercent}%): Gran resistencia cardiovascular sin fatiga prematura.`);
-  else highlights.push(`Deriva cardíaca moderada (${cardiacDecouplingPercent}%): Señal de deshidratación o fatiga al final del rodaje.`);
-  if (!isCycling && cadenceAvg >= 170) highlights.push(`Excelente cadencia de carrera (${cadenceAvg} ppm): Minimiza impacto articular y tiempo de contacto.`);
+  if (isStrength) {
+    highlights.push(
+      `Trabajo de fuerza durante ${durationMin} min con gasto calórico de ${activity.calories} kcal.`
+    );
+    highlights.push(
+      `Control cardiovascular entre series: ${avgHr} ppm de media y pico de ${maxHr} ppm.`
+    );
+    highlights.push(
+      'Estímulo orientado a potencia muscular, estabilidad articular y prevención de lesiones en montaña.'
+    );
+  } else if (!isDistanceSport) {
+    highlights.push(
+      `Sesión cardiovascular indoor de ${durationMin} min (${activity.calories} kcal).`
+    );
+    highlights.push(
+      `Frecuencia cardíaca media de ${avgHr} ppm con máximo de ${maxHr} ppm.`
+    );
+  } else {
+    if (hasRealDistance && activity.distanceKm) {
+      highlights.push(
+        `Volumen registrado de ${activity.distanceKm} km en ${durationMin} min${
+          activity.avgPaceOrSpeed ? ` (${activity.avgPaceOrSpeed})` : ''
+        }.`
+      );
+    }
+    if (activity.elevationGainM && activity.elevationGainM > 0) {
+      highlights.push(`Desnivel positivo acumulado: +${activity.elevationGainM} m.`);
+    }
+    if (z2Pct >= 50) {
+      highlights.push(`Predominio aeróbico suave (Z1/Z2): buena base metabólica y bajo estrés cardiovascular.`);
+    } else if (isCycling) {
+      highlights.push(`Esfuerzo sostenido en bici a ${avgHr} ppm medias (máx ${maxHr} ppm).`);
+    } else {
+      highlights.push(`Frecuencia cardíaca media de ${avgHr} ppm (máx ${maxHr} ppm).`);
+    }
+  }
 
   const coachDiagnosis = {
     title: `Diagnóstico: ${activity.title}`,
     verdict: teLabel,
     highlights,
-    lactateAssessment: avgHr < z3Max 
-      ? 'Sesión limpia de lactato. Los niveles en sangre se mantuvieron por debajo de 2.0 mmol/L, ideal para volumen no lesivo.'
-      : 'Sesión con picos por encima del umbral funcional (3.5-4.2 mmol/L). Estimulación metabólica glucolítica alta.',
-    recommendation: `Tiempo de recuperación sugerido: ${recoveryHours} horas antes de la próxima sesión de intensidad. Mantén hidratación con electrolitos y descanso de calidad.`,
+    lactateAssessment: isStrength
+      ? `Sesión de carácter neuromuscular y glucolítico intermitente (${avgHr} ppm medias, pico ${maxHr} ppm). Las pausas entre series permiten recuperar el sistema ATP-PC sin acumular fatiga aeróbica.`
+      : avgHr < z3Max
+      ? 'Carga aeróbica controlada, ideal para construir resistencia sin comprometer la recuperación.'
+      : 'Esfuerzo con tramos de intensidad media-alta cerca o por encima del umbral funcional.',
+    recommendation: isStrength
+      ? `Evita sesiones de series intensas en carrera o desnivel fuerte durante las próximas ${recoveryHours} horas para permitir la reparación muscular; una salida suave en Z1/Z2 es compatible.`
+      : `Tiempo de recuperación sugerido: ${recoveryHours} horas antes de la próxima sesión de alta intensidad.`,
   };
 
   return {
     activityId: activity.id,
-    cadenceAvg,
-    cadenceMax,
-    cadenceUnit,
-    powerWattsAvg,
-    powerWattsMax,
-    avgGapPaceStr,
-    aerobicEfficiencyFactor,
-    cardiacDecouplingPercent,
+    isDistanceSport,
+    hasRealDistance,
+    cadenceAvg: null,
+    cadenceMax: null,
+    cadenceUnit: null,
+    powerWattsAvg: null,
+    powerWattsMax: null,
+    avgGapPaceStr: null,
+    aerobicEfficiencyFactor: null,
+    cardiacDecouplingPercent: null,
+    hrZonesSource: 'estimated',
     trainingEffect: {
       aerobic: teAerobic,
       anaerobic: teAnaerobic,
@@ -200,7 +203,7 @@ export function analyzeActivityTelemetry(activity: ActivitySession, userMaxHr: n
     },
     recoveryHours,
     hrZones,
-    splits,
+    splits: [],
     coachDiagnosis,
   };
 }

@@ -440,15 +440,16 @@ export async function syncRealGarminData(userId: string): Promise<{
       const userPrefix = userId.slice(0, 8);
       for (const a of rawActivities) {
         const sport = mapGarminSport(a.activityType?.typeKey, a.activityName);
+        const isStrength = sport === 'strength_mobility';
         const title = a.activityName || 'Entrenamiento Garmin';
         const date = a.startTimeLocal ? a.startTimeLocal.slice(0, 16).replace('T', ' ') : 'Reciente';
         const durationMin = Math.round((a.duration || 0) / 60);
-        const distanceKm = a.distance ? Number((a.distance / 1000).toFixed(2)) : null;
+        const distanceKm = !isStrength && a.distance ? Number((a.distance / 1000).toFixed(2)) : null;
         const avgHr = a.averageHR || 135;
         const maxHr = a.maxHR || 165;
         const calories = a.calories || Math.round(durationMin * 8.5);
-        const elevationGainM = a.elevationGain ? Math.round(a.elevationGain) : null;
-        const avgPaceOrSpeed = formatPaceOrSpeed(sport, a.averageSpeed);
+        const elevationGainM = !isStrength && a.elevationGain ? Math.round(a.elevationGain) : null;
+        const avgPaceOrSpeed = !isStrength ? formatPaceOrSpeed(sport, a.averageSpeed) : undefined;
 
         await tx.execute({
           sql: `
