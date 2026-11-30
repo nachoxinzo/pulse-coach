@@ -32,7 +32,7 @@ interface RacePredictorProps {
   activities?: ActivitySession[];
 }
 
-export function RacePredictor({ vo2Max = 52, activities = [] }: RacePredictorProps) {
+export function RacePredictor({ vo2Max = 45, activities = [] }: RacePredictorProps) {
   const [selectedDistance, setSelectedDistance] = useState<'1500m' | '5k' | '10k' | '21k' | '42k' | 'custom'>('10k');
   const [customDistanceInput, setCustomDistanceInput] = useState<string>('8.4');
   const [fatigueFactor, setFatigueFactor] = useState<number>(0); // -3% (óptimo), 0 (base), +3% (fatiga)
@@ -85,6 +85,9 @@ export function RacePredictor({ vo2Max = 52, activities = [] }: RacePredictorPro
               Algoritmo Daniels & Gilbert (VDOT) + Riegel-Vickers (2016)
             </span>
             <span className="text-xs text-slate-400 tabular-nums">
+              VO2máx Garmin: <strong className="text-white">{vo2Max}</strong>
+            </span>
+            <span className="text-xs text-slate-400 tabular-nums">
               VDOT Calibrado: <strong className="text-white">{calculation.vdot}</strong>
             </span>
           </div>
@@ -92,7 +95,7 @@ export function RacePredictor({ vo2Max = 52, activities = [] }: RacePredictorPro
             Predictor de Competición & Ritmos de Carrera
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Modelado según consumo de oxígeno, fatiga exponencial por volumen semanal ({Number(calculation.weeklyRunningKm).toFixed(1)} km) y telemetría real.
+            Modelado según consumo de oxígeno, fatiga exponencial por volumen semanal medio ({Number(calculation.weeklyRunningKm).toFixed(1)} km/sem) y telemetría real.
           </p>
         </div>
 
@@ -272,7 +275,7 @@ export function RacePredictor({ vo2Max = 52, activities = [] }: RacePredictorPro
               {formatSecondsToTime(current.riegelTimeSec)} ({formatPace(current.riegelTimeSec / current.targetDistanceKm)})
             </span>
             <p className="text-[10px] text-slate-500">
-              Ajustado según tus {Number(calculation.weeklyRunningKm).toFixed(1)} km semanales reales de carrera para evitar fatiga prematura.
+              Ajustado según tus {Number(calculation.weeklyRunningKm).toFixed(1)} km/sem reales de carrera para evitar fatiga prematura.
             </p>
           </div>
         </div>

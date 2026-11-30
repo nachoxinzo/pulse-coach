@@ -35,27 +35,49 @@ export function FitnessFreshnessChart({ activities = [] }: FitnessFreshnessProps
   const [timeRange, setTimeRange] = useState<'30d' | '90d' | 'projection'>('90d');
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
-  // Generamos una serie histórica realista de 90 días + 14 días de proyección
-  const generateDataSeries = (): DataPoint[] => {
+  // Generamos la serie histórica de 90 días con actividades reales (o demo si aún no hay historial) + 14 días de proyección
+  const allPoints = React.useMemo((): DataPoint[] => {
     const points: DataPoint[] = [];
-    const totalDays = 90 + 14; // 90 días pasados + 14 días proyección
     const now = new Date();
+    const hasRealActivities = activities.some((act) => Boolean(act.date && /^\d{4}-\d{2}-\d{2}/.test(act.date)));
 
-    let ctl = 48.0;
-    let atl = 52.0;
+    const activityLoadByDate: Record<string, number> = {};
+    let totalRealTss = 0;
+    activities.forEach((act) => {
+      const dateKey = act.date ? act.date.slice(0, 10) : '';
+      if (dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+        const durationHours = (act.durationMin || 45) / 60;
+        const hrFactor = Math.pow((act.avgHr || 135) / 165, 2);
+        const estTss = Math.max(15, Math.round(durationHours * 65 * hrFactor));
+        activityLoadByDate[dateKey] = (activityLoadByDate[dateKey] || 0) + estTss;
+        totalRealTss += estTss;
+      }
+    });
+
+    const avgDailyRealTss = hasRealActivities ? Math.max(12, Math.round(totalRealTss / 35)) : 45;
+
+    let ctl = hasRealActivities ? 0 : 48.0;
+    let atl = hasRealActivities ? 0 : 52.0;
 
     for (let i = -90; i <= 14; i++) {
       const d = new Date(now);
       d.setDate(d.getDate() + i);
       const isProjected = i > 0;
 
-      // TSS simulado: fines de semana con salidas largas, entre semana variado, tapering en proyección
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      const key = `${yyyy}-${mm}-${dd}`;
+
       const dayOfWeek = d.getDay();
       let dailyTss = 0;
 
       if (isProjected) {
-        // Tapering progresivo: bajada de volumen para subir TSB
-        dailyTss = (dayOfWeek === 0 || dayOfWeek === 6) ? 35 : (dayOfWeek === 3 ? 40 : 0);
+        // Tapering progresivo sobre la carga media real del usuario
+        const taperFactor = dayOfWeek === 0 || dayOfWeek === 6 ? 0.75 : dayOfWeek === 3 ? 0.85 : 0;
+        dailyTss = Math.round(avgDailyRealTss * taperFactor);
+      } else if (hasRealActivities) {
+        dailyTss = activityLoadByDate[key] || 0;
       } else {
         if (dayOfWeek === 0 || dayOfWeek === 6) {
           dailyTss = 85 + Math.round(Math.sin(i * 0.3) * 25);
@@ -64,7 +86,7 @@ export function FitnessFreshnessChart({ activities = [] }: FitnessFreshnessProps
         } else if (dayOfWeek === 3) {
           dailyTss = 40;
         } else {
-          dailyTss = 0; // Día de descanso
+          dailyTss = 0;
         }
       }
 
@@ -82,21 +104,19 @@ export function FitnessFreshnessChart({ activities = [] }: FitnessFreshnessProps
         atl: Number(atl.toFixed(1)),
         tsb,
         dailyTss,
-        isProjected
+        isProjected,
       });
     }
 
     return points;
-  };
-
-  const allPoints = generateDataSeries();
+  }, [activities]);
 
   // Filtrado según el selector
   const displayedPoints = React.useMemo(() => {
     if (timeRange === '30d') return allPoints.slice(60, 91); // últimos 30 días
     if (timeRange === 'projection') return allPoints.slice(75); // últimos 15 días + 14 de proyección
     return allPoints.slice(0, 91); // 90 días históricos
-  }, [timeRange]);
+  }, [timeRange, allPoints]);
 
   const currentStatusPoint = allPoints[90]; // Hoy (índice 90)
   const isTaperingOptimal = currentStatusPoint.tsb >= 5 && currentStatusPoint.tsb <= 25;

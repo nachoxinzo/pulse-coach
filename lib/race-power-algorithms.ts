@@ -66,11 +66,12 @@ export function formatSecondsToTime(totalSec: number): string {
 }
 
 /**
- * Convierte segundos por kilómetro a formato "M:SS /km"
+ * Convierte segundos por kilómetro a formato "M:SS /km" sin redondeos de 60 segundos.
  */
 export function formatPace(secPerKm: number): string {
-  const m = Math.floor(secPerKm / 60);
-  const s = Math.round(secPerKm % 60);
+  const totalSec = Math.max(1, Math.round(secPerKm));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
   return `${m}:${String(s).padStart(2, '0')} /km`;
 }
 
@@ -144,7 +145,7 @@ export function predictTimeRiegel(
  * Genera el conjunto de pronósticos de competición para distancias estándar y personalizadas
  */
 export function calculateRacePredictions(
-  userVo2Max: number, 
+  userVo2Max: number,
   activities: ActivitySession[],
   customDistanceKm?: number
 ): {
@@ -153,32 +154,90 @@ export function calculateRacePredictions(
   standardPredictions: Record<'1500m' | '5k' | '10k' | '21k' | '42k', VDotPrediction>;
   customPrediction?: VDotPrediction;
 } {
-  // 1. Filtrar sesiones reales de carrera a pie
-  const runSessions = activities.filter(a => a.sport === 'running' || a.sport === 'trail');
-  const weeklyRunningKm = runSessions.reduce((acc, a) => acc + (a.distanceKm || 0), 0);
+  const nowMs = Date.now();
+  const dayMs = 86400000;
 
-  // 2. Extraer el mejor esfuerzo real o calibrar con VO2máx
-  let calibratedVdot = userVo2Max ? userVo2Max * 0.94 : 45; // VDOT suele ser ~94% del VO2máx de laboratorio
+  const parseAgeDays = (dateStr?: string): number | null => {
+    if (!dateStr) return null;
+    const prefix = dateStr.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(prefix)) {
+      const ms = Date.parse(`${prefix}T12:00:00Z`);
+      return Number.isFinite(ms) ? Math.max(0, (nowMs - ms) / dayMs) : null;
+    }
+    const lower = dateStr.toLowerCase();
+    if (lower.startsWith('hoy')) return 0;
+    if (lower.startsWith('ayer')) return 1;
+    const relMatch = lower.match(/hace\s+(\d+)\s+d[ií]a/);
+    if (relMatch) return Number(relMatch[1]);
+    return null;
+  };
 
-  // Si hay actividades reales con distancia y tiempo, calcular VDOT real
-  const runsWithPace = runSessions.filter(a => (a.distanceKm || 0) >= 2 && a.durationMin > 0);
-  if (runsWithPace.length > 0) {
-    const vdots = runsWithPace.map(a => calculateVDOT((a.distanceKm || 5) * 1000, a.durationMin * 60));
-    const maxObservedVdot = Math.max(...vdots);
-    // Ponderación: 70% rendimiento real observado, 30% VO2máx fisiológico
-    calibratedVdot = Number(((maxObservedVdot * 0.7) + (calibratedVdot * 0.3)).toFixed(1));
+  // 1. Filtrar sesiones reales de carrera a pie y calcular media semanal real (ventana móvil de 28 días)
+  const runSessions = activities.filter((a) => a.sport === 'running' || a.sport === 'trail');
+  const recent28dRuns: Array<{ act: ActivitySession; ageDays: number }> = [];
+  for (const act of runSessions) {
+    const ageDays = parseAgeDays(act.date);
+    if (ageDays !== null && ageDays <= 28) {
+      recent28dRuns.push({ act, ageDays });
+    }
   }
 
-  // Factor de confianza basado en kilometraje registrado
-  const confidence = Math.min(96, Math.max(70, Math.round(75 + (weeklyRunningKm / 20) * 8)));
+  let weeklyRunningKm = 0;
+  if (recent28dRuns.length > 0) {
+    const last28dKm = recent28dRuns.reduce((acc, item) => acc + (item.act.distanceKm || 0), 0);
+    const oldestRecentAgeDays = Math.max(...recent28dRuns.map((item) => item.ageDays));
+    const weeksSpan = Math.max(1, Math.min(4, oldestRecentAgeDays / 7));
+    weeklyRunningKm = Number((last28dKm / weeksSpan).toFixed(1));
+  }
+
+  // 2. Anclar en el VO2máx fisiológico de Garmin y calibrar sin valores atípicos/GPS corruptos
+  const safeVo2Max = userVo2Max && userVo2Max >= 20 && userVo2Max <= 90 ? userVo2Max : 45;
+  const physiologicalVdot = Number((safeVo2Max * 0.94).toFixed(1));
+
+  const validRoadRuns = runSessions.filter((a) => {
+    if (a.sport !== 'running') return false;
+    const distKm = a.distanceKm || 0;
+    const durMin = a.durationMin || 0;
+    if (distKm < 3 || durMin < 12) return false;
+    const ageDays = parseAgeDays(a.date);
+    if (ageDays !== null && ageDays > 90) return false;
+    const paceSecPerKm = (durMin * 60) / distKm;
+    return paceSecPerKm >= 175 && paceSecPerKm <= 600;
+  });
+
+  const minAllowedVdot = physiologicalVdot * 0.78;
+  const maxAllowedVdot = Math.min(80, safeVo2Max * 1.04);
+
+  const clampedVdots = validRoadRuns
+    .map((a) => {
+      const rawVdot = calculateVDOT((a.distanceKm || 5) * 1000, a.durationMin * 60);
+      return Math.max(minAllowedVdot, Math.min(maxAllowedVdot, rawVdot));
+    })
+    .sort((a, b) => b - a);
+
+  let calibratedVdot = physiologicalVdot;
+  if (clampedVdots.length > 0) {
+    const topVdots = clampedVdots.slice(0, 3);
+    const observedVdot = topVdots.reduce((sum, v) => sum + v, 0) / topVdots.length;
+    calibratedVdot = Number((physiologicalVdot * 0.7 + observedVdot * 0.3).toFixed(1));
+  }
+
+  // Factor de confianza basado en kilometraje semanal y sesiones válidas
+  const confidence = Math.min(
+    96,
+    Math.max(68, Math.round(72 + Math.min(20, weeklyRunningKm * 0.45) + Math.min(4, clampedVdots.length)))
+  );
+
+  // Tiempo de referencia real en 5 km para la extrapolación de Riegel-Vickers
+  const ref5kSec = predictTimeVDOT(calibratedVdot, 5000);
 
   const buildPred = (km: number, name: string, tip: string): VDotPrediction => {
     const distM = km * 1000;
     const vdotSec = predictTimeVDOT(calibratedVdot, distM);
-    const riegelSec = predictTimeRiegel(vdotSec * (5000 / distM), 5000, distM, weeklyRunningKm);
-    
-    // Promedio ponderado ensemble: VDOT aporta la capacidad VO2, Riegel-Vickers aporta la fatiga muscular
-    const ensembleSec = Math.round(vdotSec * 0.6 + riegelSec * 0.4);
+    const riegelSec = predictTimeRiegel(ref5kSec, 5000, distM, weeklyRunningKm);
+
+    const ensembleSec =
+      km <= 5 ? Math.round(vdotSec) : Math.round(vdotSec * 0.55 + riegelSec * 0.45);
     const paceSec = ensembleSec / km;
 
     return {

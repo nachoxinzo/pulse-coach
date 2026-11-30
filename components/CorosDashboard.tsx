@@ -589,7 +589,13 @@ export function CorosDashboard({
                 </div>
               </div>
               <span className="text-[10px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
-                Bajo
+                {metrics.stressLevel <= 25
+                  ? 'Bajo'
+                  : metrics.stressLevel <= 50
+                  ? 'Moderado'
+                  : metrics.stressLevel <= 75
+                  ? 'Alto'
+                  : 'Muy alto'}
               </span>
             </div>
 
@@ -600,12 +606,20 @@ export function CorosDashboard({
                   <Award className="w-4 h-4 stroke-[2.2]" />
                 </div>
                 <div>
-                  <span className="text-[10px] sm:text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">VO2 Máx Estimado</span>
+                  <span className="text-[10px] sm:text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">VO2 Máx Garmin</span>
                   <strong className="text-sm font-black text-slate-900 dark:text-white tabular-nums">{metrics.vo2Max} ml/kg/min</strong>
                 </div>
               </div>
               <span className="text-[10px] sm:text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 px-2 py-0.5 rounded border border-purple-200 dark:border-purple-800">
-                Superior
+                {metrics.vo2Max >= 55
+                  ? 'Superior'
+                  : metrics.vo2Max >= 48
+                  ? 'Excelente'
+                  : metrics.vo2Max >= 42
+                  ? 'Bueno'
+                  : metrics.vo2Max >= 36
+                  ? 'Aceptable'
+                  : 'En mejora'}
               </span>
             </div>
 

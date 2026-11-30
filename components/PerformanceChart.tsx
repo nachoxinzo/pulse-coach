@@ -42,12 +42,13 @@ export function PerformanceChart({ activities = [], currentVo2Max = 52 }: Perfor
       }
     });
 
+    const hasRealActivities = activities.some((act) => Boolean(act.date && /^\d{4}-\d{2}-\d{2}/.test(act.date)));
     const now = new Date();
     const tauCtl = 42; // constante de tiempo para forma base
     const tauAtl = 7;  // constante de tiempo para fatiga aguda
 
-    let runningCtl = 54;
-    let runningAtl = 60;
+    let runningCtl = hasRealActivities ? 0 : 54;
+    let runningAtl = hasRealActivities ? 0 : 60;
 
     for (let i = totalDays; i >= 0; i--) {
       const d = new Date(now);
@@ -57,17 +58,21 @@ export function PerformanceChart({ activities = [], currentVo2Max = 52 }: Perfor
       const dd = String(d.getDate()).padStart(2, '0');
       const key = `${yyyy}-${mm}-${dd}`;
 
-      // TSS real si existe, o simulación realista coherente de la semana de entrenamiento
+      // Si hay actividades sincronizadas, los días sin actividad son descanso real (TSS = 0)
       let dayTss = activityLoadByDate[key];
       if (dayTss === undefined) {
-        // Distribución realista semanal (días de descanso lunes/viernes, tiradas largas sábados/domingos)
-        const dayOfWeek = d.getDay();
-        if (dayOfWeek === 1 || dayOfWeek === 5) {
-          dayTss = 0; // descanso activo
-        } else if (dayOfWeek === 6 || dayOfWeek === 0) {
-          dayTss = Math.floor(75 + (i % 5) * 12); // fin de semana largo
+        if (hasRealActivities) {
+          dayTss = 0;
         } else {
-          dayTss = Math.floor(45 + (i % 4) * 8); // entre semana
+          // Simulación demo solo cuando no hay actividades sincronizadas
+          const dayOfWeek = d.getDay();
+          if (dayOfWeek === 1 || dayOfWeek === 5) {
+            dayTss = 0;
+          } else if (dayOfWeek === 6 || dayOfWeek === 0) {
+            dayTss = Math.floor(75 + (i % 5) * 12);
+          } else {
+            dayTss = Math.floor(45 + (i % 4) * 8);
+          }
         }
       }
 

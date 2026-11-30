@@ -87,59 +87,304 @@ export async function getGarminClient(userId?: string): Promise<Garmin | null> {
 }
 
 /**
- * Mapea el tipo de deporte de Garmin Connect a SportType de Pulse Coach
+ * Mapea el tipo de deporte de Garmin Connect a SportType de Pulse Coach.
+ * Prioriza el typeKey autoritativo de Garmin sobre palabras sueltas del título.
  */
 export function mapGarminSport(typeKey?: string, activityName?: string): SportType {
   const key = (typeKey || '').toLowerCase();
   const name = (activityName || '').toLowerCase();
 
-  // 1. Ciclismo de montaña / BTT
-  if (key.includes('mountain') || key.includes('mtb') || name.includes('btt') || name.includes('mtb') || name.includes('ciclismo de montaña')) return 'mtb';
-  
-  // 2. Ciclismo de carretera / Gravel / Virtual / Rodillo o actividades de bici (incluyendo 100km)
+  // 1. Autoridad del typeKey oficial de Garmin
+  if (key) {
+    if (
+      key.includes('mountain_bik') ||
+      key.includes('trail_bik') ||
+      key.includes('downhill_bik') ||
+      key.includes('enduro_bik') ||
+      key.includes('mtb') ||
+      (key.includes('mountain') && key.includes('bik'))
+    ) {
+      return 'mtb';
+    }
+
+    if (
+      key.includes('cycling') ||
+      key.includes('biking') ||
+      key.includes('bike') ||
+      key.includes('ride') ||
+      key.includes('cyclocross') ||
+      key.includes('gravel') ||
+      key.includes('velodrome') ||
+      key.includes('bmx')
+    ) {
+      return 'cycling';
+    }
+
+    if (key.includes('trail_run') || (key.includes('trail') && key.includes('run'))) {
+      return 'trail';
+    }
+
+    if (key.includes('running') || key === 'run' || key.includes('treadmill') || key.includes('track_run')) {
+      return 'running';
+    }
+
+    if (key.includes('hike') || key.includes('hiking') || key.includes('mountaineering')) {
+      return 'hiking';
+    }
+
+    if (key.includes('walk')) {
+      return 'walking';
+    }
+
+    if (key.includes('swim') || key.includes('diving') || key.includes('dive') || key.includes('apnea') || key.includes('open_water')) {
+      return 'swimming';
+    }
+
+    if (
+      key.includes('strength') ||
+      key.includes('weight') ||
+      key.includes('crossfit') ||
+      key.includes('functional') ||
+      key.includes('pilates') ||
+      key.includes('yoga')
+    ) {
+      return 'strength_mobility';
+    }
+
+    if (key.includes('cardio') || key.includes('elliptical') || key.includes('stair') || key.includes('rowing')) {
+      return 'cardio';
+    }
+  }
+
+  // 2. Respaldo por título solo si typeKey falta o es genérico ('other', 'uncategorized', etc.)
+  if (name.includes('btt') || name.includes('mtb') || name.includes('ciclismo de montaña')) return 'mtb';
   if (
-    key.includes('road_biking') ||
-    key.includes('biking') || 
-    key.includes('bike') || 
-    key.includes('cycling') || 
-    key.includes('gravel') || 
     name.includes('ciclismo') ||
     name.includes('bici') ||
     name.includes('carretera') ||
     name.includes('rodillo') ||
-    name.includes('100km')
+    name.includes('gravel')
   ) {
     return 'cycling';
   }
-
-  // 3. Senderismo / Caminar
-  if (key.includes('hike') || key.includes('hiking') || name.includes('senderismo')) return 'hiking';
-  if (key.includes('walk') || key.includes('walking') || name.includes('caminata') || name.includes('paseo') || name.includes('caminar')) return 'walking';
-  
-  // 4. Natación / Actividades acuáticas / Buceo / Apnea
-  if (
-    key.includes('swim') || 
-    key.includes('diving') || 
-    key.includes('dive') || 
-    key.includes('apnea') || 
-    name.includes('natación') || 
-    name.includes('nadar') || 
-    name.includes('apnea') || 
-    name.includes('inmersión') || 
-    name.includes('buceo')
-  ) {
+  if (name.includes('senderismo')) return 'hiking';
+  if (name.includes('caminata') || name.includes('paseo') || name.includes('caminar')) return 'walking';
+  if (name.includes('natación') || name.includes('nadar') || name.includes('apnea') || name.includes('inmersión') || name.includes('buceo')) {
     return 'swimming';
   }
-  
-  // 5. Trail / Carrera
-  if (key.includes('trail') || name.includes('trail')) return 'trail';
-  if (key.includes('run') || name.includes('carrera') || name.includes('running') || name.includes('rodaje')) return 'running';
-  
-  // 6. Gimnasio / Fuerza / Crossfit
-  if (key.includes('strength') || name.includes('fuerza') || name.includes('pesas') || key.includes('crossfit') || name.includes('crossfit') || name.includes('gimnasio')) return 'strength_mobility';
-  if (key.includes('cardio') || key.includes('fitness') || key.includes('elliptical') || name.includes('elíptica')) return 'cardio';
-  
+  if (name.includes('trail')) return 'trail';
+  if (name.includes('carrera') || name.includes('running') || name.includes('rodaje')) return 'running';
+  if (name.includes('fuerza') || name.includes('pesas') || name.includes('crossfit') || name.includes('gimnasio')) {
+    return 'strength_mobility';
+  }
+  if (name.includes('elíptica')) return 'cardio';
+
   return 'running';
+}
+
+function asValidVo2(val: unknown): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 20 && val <= 90 ? val : null;
+}
+
+function readVo2FromBlock(block: unknown): number | null {
+  if (!block || typeof block !== 'object') return null;
+  const rec = block as Record<string, unknown>;
+  return asValidVo2(rec.vo2MaxPreciseValue) ?? asValidVo2(rec.vo2MaxValue);
+}
+
+/**
+ * Extrae el VO2máx real reportado por Garmin priorizando carrera/general frente a ciclismo.
+ */
+function extractRealVo2Max(
+  trainingStatus: Record<string, unknown> | null,
+  maxMetricsRange: unknown,
+  maxMetricsToday: unknown,
+  rawActivities: Array<Record<string, unknown>>
+): number | null {
+  // 1. mostRecentVO2Max dentro de trainingStatus
+  const mrVo2 = trainingStatus?.mostRecentVO2Max as Record<string, unknown> | undefined;
+  const genericStatus = readVo2FromBlock(mrVo2?.generic);
+  if (genericStatus !== null) return Math.round(genericStatus);
+
+  // 2. maxMetricsRange (ordenado del más reciente al más antiguo)
+  const rangeList = Array.isArray(maxMetricsRange)
+    ? [...maxMetricsRange].sort((a, b) =>
+        String((b as Record<string, unknown>)?.calendarDate || '').localeCompare(
+          String((a as Record<string, unknown>)?.calendarDate || '')
+        )
+      )
+    : maxMetricsRange && typeof maxMetricsRange === 'object'
+    ? [maxMetricsRange]
+    : [];
+
+  for (const item of rangeList) {
+    const rec = item as Record<string, unknown>;
+    const g = readVo2FromBlock(rec?.generic);
+    if (g !== null) return Math.round(g);
+  }
+
+  // 3. maxMetricsToday
+  if (maxMetricsToday && typeof maxMetricsToday === 'object') {
+    const rec = maxMetricsToday as Record<string, unknown>;
+    const g = readVo2FromBlock(rec.generic);
+    if (g !== null) return Math.round(g);
+  }
+
+  // 4. vO2MaxValue embebido en actividades recientes de carrera/trail
+  for (const a of rawActivities) {
+    const sport = mapGarminSport(
+      (a.activityType as Record<string, unknown> | undefined)?.typeKey as string | undefined,
+      a.activityName as string | undefined
+    );
+    if (sport === 'running' || sport === 'trail') {
+      const actVo2 = asValidVo2(a.vO2MaxValue);
+      if (actVo2 !== null) return Math.round(actVo2);
+    }
+  }
+
+  // 5. Respaldo: VO2máx de ciclismo si el usuario solo entrena en bici
+  const cyclingStatus = readVo2FromBlock(mrVo2?.cycling);
+  if (cyclingStatus !== null) return Math.round(cyclingStatus);
+
+  for (const item of rangeList) {
+    const c = readVo2FromBlock((item as Record<string, unknown>)?.cycling);
+    if (c !== null) return Math.round(c);
+  }
+
+  return null;
+}
+
+function extractBodyBatteryLevelAndTrend(
+  summary: Record<string, unknown> | null,
+  bbList: Array<Record<string, unknown>> | null,
+  fallbackLevel: number
+): { level: number; trend: 'charging' | 'draining' | 'stable' } {
+  const levels: number[] = [];
+  if (Array.isArray(bbList)) {
+    const sorted = [...bbList].sort((a, b) =>
+      String(a?.date || '').localeCompare(String(b?.date || ''))
+    );
+    for (const day of sorted) {
+      const valuesArr = day?.bodyBatteryValuesArray;
+      if (Array.isArray(valuesArr)) {
+        for (const tuple of valuesArr) {
+          if (Array.isArray(tuple) && typeof tuple[1] === 'number' && tuple[1] >= 0 && tuple[1] <= 100) {
+            levels.push(Math.round(tuple[1]));
+          }
+        }
+      }
+    }
+  }
+
+  const mostRecent = summary?.bodyBatteryMostRecentValue;
+  const highest = summary?.bodyBatteryHighestValue;
+  const level =
+    typeof mostRecent === 'number' && mostRecent >= 0 && mostRecent <= 100
+      ? Math.round(mostRecent)
+      : levels.length > 0
+      ? levels[levels.length - 1]
+      : typeof highest === 'number' && highest >= 0 && highest <= 100
+      ? Math.round(highest)
+      : fallbackLevel;
+
+  let trend: 'charging' | 'draining' | 'stable' = 'stable';
+  if (levels.length >= 2) {
+    const diff = levels[levels.length - 1] - levels[levels.length - 2];
+    if (diff >= 2) trend = 'charging';
+    else if (diff <= -2) trend = 'draining';
+  } else if (summary) {
+    const charged = typeof summary.bodyBatteryChargedValue === 'number' ? summary.bodyBatteryChargedValue : 0;
+    const drained = typeof summary.bodyBatteryDrainedValue === 'number' ? summary.bodyBatteryDrainedValue : 0;
+    if (charged - drained >= 5) trend = 'charging';
+    else if (drained - charged >= 5) trend = 'draining';
+  }
+
+  return { level, trend };
+}
+
+function mapAcwrStatus(rawStatus: unknown, ratio: number): 'recuperacion' | 'optimo' | 'sobrecarga' | 'alto_riesgo' {
+  const upper = typeof rawStatus === 'string' ? rawStatus.toUpperCase() : '';
+  if (upper.includes('VERY_HIGH')) return 'alto_riesgo';
+  if (upper.includes('HIGH') || upper.includes('OVERREACH')) return 'sobrecarga';
+  if (upper.includes('LOW') || upper.includes('RECOVERY')) return 'recuperacion';
+  if (upper.includes('OPTIMAL')) return 'optimo';
+
+  if (ratio > 1.5) return 'alto_riesgo';
+  if (ratio > 1.3) return 'sobrecarga';
+  if (ratio < 0.8) return 'recuperacion';
+  return 'optimo';
+}
+
+function extractLoadAndAcwr(
+  trainingStatus: Record<string, unknown> | null,
+  rawActivities: Array<Record<string, unknown>>,
+  today: Date
+): {
+  acuteLoad: number;
+  chronicLoad: number;
+  acwr: number;
+  acwrStatus: 'recuperacion' | 'optimo' | 'sobrecarga' | 'alto_riesgo';
+} {
+  // 1. Intentar leer Acute/Chronic Load directo de Garmin Training Status
+  const latestMap = (trainingStatus?.mostRecentTrainingStatus as Record<string, unknown> | undefined)
+    ?.latestTrainingStatusData as Record<string, Record<string, unknown>> | undefined;
+
+  if (latestMap && typeof latestMap === 'object') {
+    for (const deviceStatus of Object.values(latestMap)) {
+      const dto = deviceStatus?.acuteTrainingLoadDTO as Record<string, unknown> | undefined;
+      if (dto && typeof dto.dailyTrainingLoadAcute === 'number' && typeof dto.dailyTrainingLoadChronic === 'number') {
+        const acuteLoad = Math.round(dto.dailyTrainingLoadAcute);
+        const chronicLoad = Math.max(1, Math.round(dto.dailyTrainingLoadChronic));
+        const ratioRaw =
+          typeof dto.dailyAcuteChronicWorkloadRatio === 'number'
+            ? dto.dailyAcuteChronicWorkloadRatio
+            : acuteLoad / chronicLoad;
+        const acwr = Number(ratioRaw.toFixed(2));
+        return {
+          acuteLoad,
+          chronicLoad,
+          acwr,
+          acwrStatus: mapAcwrStatus(dto.acwrStatus, acwr),
+        };
+      }
+    }
+  }
+
+  // 2. Respaldo desde actividades reales de los últimos 7d vs 28d
+  const nowMs = today.getTime();
+  const dayMs = 86400000;
+  let load7d = 0;
+  let load28d = 0;
+
+  for (const a of rawActivities) {
+    const dateStr = typeof a.startTimeLocal === 'string' ? a.startTimeLocal.slice(0, 10) : '';
+    if (!dateStr) continue;
+    const actMs = Date.parse(`${dateStr}T12:00:00Z`);
+    if (!Number.isFinite(actMs)) continue;
+    const ageDays = (nowMs - actMs) / dayMs;
+    if (ageDays < -1 || ageDays > 28) continue;
+
+    const durationMin = Math.round((Number(a.duration) || 0) / 60);
+    const avgHr = Number(a.averageHR) || 135;
+    const garminLoad = typeof a.activityTrainingLoad === 'number' && a.activityTrainingLoad > 0 ? a.activityTrainingLoad : null;
+    const trimp = garminLoad ?? Math.max(10, Math.round((durationMin / 60) * 65 * Math.pow(avgHr / 165, 2)));
+
+    load28d += trimp;
+    if (ageDays <= 7) {
+      load7d += trimp;
+    }
+  }
+
+  const acuteLoad = Math.round(load7d);
+  const chronicLoad = Math.max(1, Math.round(load28d / 4));
+  const acwr = load28d > 0 ? Number((acuteLoad / chronicLoad).toFixed(2)) : 1.0;
+
+  return {
+    acuteLoad,
+    chronicLoad,
+    acwr,
+    acwrStatus: mapAcwrStatus(null, acwr),
+  };
 }
 
 /**
@@ -236,37 +481,153 @@ export async function syncRealGarminData(userId: string): Promise<{
     }
   }
 
-  // 2. OBTENER BIOMETRÍA REAL (Sueño, HRV, Body Battery, Estrés)
+  // 2. OBTENER BIOMETRÍA REAL (VO2máx, Training Readiness, Carga/ACWR, Sueño, HRV, Body Battery, Estrés)
   try {
-    const sleep = await garmin.getSleepData(today).catch(() => null);
-    const hrv = await garmin.getHrvData(today).catch(() => null);
-    const bb = await garmin.getBodyBattery(today).catch(() => null);
-    const summary = await garmin.getUserSummary(today).catch(() => null);
+    const yesterday = new Date(today.getTime() - 86400000);
+    const thirtyDaysAgo = new Date(today.getTime() - 30 * 86400000);
 
-    const sleepScore = sleep?.dailySleepDTO?.sleepScores?.overall?.value || 70;
-    const sleepHours = sleep?.dailySleepDTO?.sleepTimeSeconds 
-      ? Number((sleep.dailySleepDTO.sleepTimeSeconds / 3600).toFixed(1)) 
-      : 7.2;
-    const deepSleepHours = sleep?.dailySleepDTO?.deepSleepSeconds 
-      ? Number((sleep.dailySleepDTO.deepSleepSeconds / 3600).toFixed(1)) 
-      : 1.5;
+    const existingRes = await db.execute({
+      sql: 'SELECT * FROM biometric_metrics WHERE user_id = ? LIMIT 1',
+      args: [userId],
+    });
+    const existing = (existingRes.rows?.[0] || {}) as Record<string, unknown>;
 
-    const hrvValueMs = hrv?.hrvSummary?.lastNightAvg || hrv?.hrvSummary?.weeklyAvg || 65;
-    const hrvStatus = hrvValueMs >= 60 ? 'balanced' : hrvValueMs >= 45 ? 'unbalanced' : 'low';
+    const [
+      sleepToday,
+      hrvToday,
+      bbList,
+      summaryToday,
+      trainingStatus,
+      maxMetricsRange,
+      maxMetricsToday,
+      morningReadiness,
+      readinessList,
+    ] = await Promise.all([
+      garmin.getSleepData(today).catch(() => null),
+      garmin.getHrvData(today).catch(() => null),
+      garmin.getBodyBattery(yesterday, today).catch(() => null),
+      garmin.getUserSummary(today).catch(() => null),
+      garmin.getTrainingStatus(today).catch(() => null),
+      garmin.getMaxMetricsRange(thirtyDaysAgo, today).catch(() => null),
+      garmin.getMaxMetrics(today).catch(() => null),
+      garmin.getMorningTrainingReadiness(today).catch(() => null),
+      garmin.getTrainingReadiness(today).catch(() => null),
+    ]);
 
-    // Body Battery
-    const bodyBattery = bb?.[0]?.charged || bb?.[0]?.drained || 68;
+    const sleepDtoToday = sleepToday?.dailySleepDTO as Record<string, unknown> | undefined;
+    const sleepFallback = !sleepDtoToday?.sleepTimeSeconds
+      ? await garmin.getSleepData(yesterday).catch(() => null)
+      : null;
+    const sleepDto = (sleepDtoToday?.sleepTimeSeconds ? sleepDtoToday : sleepFallback?.dailySleepDTO) as
+      | Record<string, unknown>
+      | undefined;
 
-    // Estrés
-    const stressLevel = summary?.averageStressLevel || 24;
+    const hrvSummaryToday = hrvToday?.hrvSummary as Record<string, unknown> | undefined;
+    const hrvFallback = !hrvSummaryToday ? await garmin.getHrvData(yesterday).catch(() => null) : null;
+    const hrvSummary = (hrvSummaryToday || hrvFallback?.hrvSummary) as Record<string, unknown> | undefined;
 
-    // Training Readiness estimado a partir de métricas de recuperación
-    const trainingReadiness = Math.min(99, Math.max(30, Math.round((sleepScore * 0.4) + (bodyBattery * 0.4) + (hrvValueMs * 0.3))));
+    const summaryTodayRec = summaryToday as Record<string, unknown> | null;
+    const needsSummaryFallback =
+      !summaryTodayRec ||
+      (typeof summaryTodayRec.averageStressLevel !== 'number' &&
+        typeof summaryTodayRec.bodyBatteryMostRecentValue !== 'number');
+    const summaryYesterday = needsSummaryFallback
+      ? ((await garmin.getUserSummary(yesterday).catch(() => null)) as Record<string, unknown> | null)
+      : null;
+    const summaryRec = summaryTodayRec || summaryYesterday;
+
+    const prevSleepScore = typeof existing.sleep_score === 'number' ? existing.sleep_score : 70;
+    const sleepOverall = (sleepDto?.sleepScores as Record<string, Record<string, unknown>> | undefined)?.overall?.value;
+    const sleepScore = typeof sleepOverall === 'number' && sleepOverall > 0 ? Math.round(sleepOverall) : prevSleepScore;
+
+    const prevSleepHours = typeof existing.sleep_hours === 'number' ? existing.sleep_hours : 7.2;
+    const sleepHours =
+      typeof sleepDto?.sleepTimeSeconds === 'number' && sleepDto.sleepTimeSeconds > 0
+        ? Number((sleepDto.sleepTimeSeconds / 3600).toFixed(1))
+        : prevSleepHours;
+
+    const prevDeepHours = typeof existing.deep_sleep_hours === 'number' ? existing.deep_sleep_hours : 1.5;
+    const deepSleepHours =
+      typeof sleepDto?.deepSleepSeconds === 'number' && sleepDto.deepSleepSeconds >= 0
+        ? Number((sleepDto.deepSleepSeconds / 3600).toFixed(1))
+        : prevDeepHours;
+
+    const prevHrvMs = typeof existing.hrv_value_ms === 'number' ? existing.hrv_value_ms : 55;
+    const rawHrvMs = hrvSummary?.lastNightAvg ?? hrvSummary?.weeklyAvg;
+    const hrvValueMs = typeof rawHrvMs === 'number' && rawHrvMs > 0 ? Math.round(rawHrvMs) : prevHrvMs;
+
+    const rawHrvStatus = typeof hrvSummary?.status === 'string' ? hrvSummary.status.toUpperCase() : '';
+    const balancedLow = (hrvSummary?.baseline as Record<string, unknown> | undefined)?.balancedLow;
+    const prevHrvStatus =
+      existing.hrv_status === 'balanced' || existing.hrv_status === 'unbalanced' || existing.hrv_status === 'low'
+        ? existing.hrv_status
+        : 'balanced';
+    const hrvStatus: 'balanced' | 'unbalanced' | 'low' =
+      rawHrvStatus === 'BALANCED'
+        ? 'balanced'
+        : rawHrvStatus === 'UNBALANCED'
+        ? 'unbalanced'
+        : rawHrvStatus === 'LOW' || rawHrvStatus === 'POOR'
+        ? 'low'
+        : typeof balancedLow === 'number'
+        ? hrvValueMs >= balancedLow
+          ? 'balanced'
+          : hrvValueMs >= balancedLow * 0.85
+          ? 'unbalanced'
+          : 'low'
+        : prevHrvStatus;
+
+    const prevBodyBattery = typeof existing.body_battery === 'number' ? existing.body_battery : 68;
+    const { level: bodyBattery, trend: bodyBatteryTrend } = extractBodyBatteryLevelAndTrend(
+      summaryRec,
+      (bbList as Array<Record<string, unknown>> | null) || null,
+      prevBodyBattery
+    );
+
+    const prevStress = typeof existing.stress_level === 'number' ? existing.stress_level : 24;
+    const rawStress = summaryRec?.averageStressLevel;
+    const stressLevel =
+      typeof rawStress === 'number' && rawStress > 0 && rawStress <= 100
+        ? Math.round(rawStress)
+        : prevStress;
+
+    // Training Readiness real de Garmin (si falta en el dispositivo, estimar desde recuperación)
+    const readinessEntryScore = (morningReadiness as Record<string, unknown> | null)?.score;
+    const latestListScore = Array.isArray(readinessList)
+      ? (readinessList.find((r) => typeof (r as Record<string, unknown>)?.score === 'number') as Record<string, unknown> | undefined)?.score
+      : undefined;
+    const garminReadiness =
+      typeof readinessEntryScore === 'number'
+        ? readinessEntryScore
+        : typeof latestListScore === 'number'
+        ? latestListScore
+        : null;
+    const trainingReadiness =
+      garminReadiness !== null && garminReadiness >= 1 && garminReadiness <= 100
+        ? Math.round(garminReadiness)
+        : Math.min(99, Math.max(20, Math.round(sleepScore * 0.4 + bodyBattery * 0.4 + hrvValueMs * 0.3)));
+
+    const rawActivitiesList = (rawActivities || []) as unknown as Array<Record<string, unknown>>;
+    const realVo2Max = extractRealVo2Max(
+      (trainingStatus as Record<string, unknown> | null) || null,
+      maxMetricsRange,
+      maxMetricsToday,
+      rawActivitiesList
+    );
+    const prevVo2Max = typeof existing.vo2_max === 'number' ? existing.vo2_max : 44;
+    const vo2Max = realVo2Max ?? prevVo2Max;
+
+    const { acuteLoad, chronicLoad, acwr, acwrStatus } = extractLoadAndAcwr(
+      (trainingStatus as Record<string, unknown> | null) || null,
+      rawActivitiesList,
+      today
+    );
 
     await db.execute({
       sql: `
         UPDATE biometric_metrics SET
           body_battery = ?,
+          body_battery_trend = ?,
           hrv_status = ?,
           hrv_value_ms = ?,
           sleep_score = ?,
@@ -274,11 +635,17 @@ export async function syncRealGarminData(userId: string): Promise<{
           deep_sleep_hours = ?,
           stress_level = ?,
           training_readiness = ?,
+          acute_load = ?,
+          chronic_load = ?,
+          acwr = ?,
+          acwr_status = ?,
+          vo2_max = ?,
           updated_at = ?
         WHERE user_id = ?
       `,
       args: [
         bodyBattery,
+        bodyBatteryTrend,
         hrvStatus,
         hrvValueMs,
         sleepScore,
@@ -286,6 +653,11 @@ export async function syncRealGarminData(userId: string): Promise<{
         deepSleepHours,
         stressLevel,
         trainingReadiness,
+        acuteLoad,
+        chronicLoad,
+        acwr,
+        acwrStatus,
+        vo2Max,
         new Date().toISOString(),
         userId,
       ],
