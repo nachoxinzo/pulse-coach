@@ -9,6 +9,7 @@ interface RateLimitRecord {
 }
 
 const rateLimitStore = new Map<string, RateLimitRecord>();
+const MAX_RATE_LIMIT_KEYS = 5000;
 
 // Limpieza periódica de registros caducados cada 10 minutos para evitar fugas de memoria
 if (typeof setInterval !== 'undefined') {
@@ -42,6 +43,12 @@ export function checkRateLimit(key: string, limit: number, windowMs: number): Ra
 
   let record = rateLimitStore.get(key);
   if (!record) {
+    if (rateLimitStore.size >= MAX_RATE_LIMIT_KEYS) {
+      const oldestKey = rateLimitStore.keys().next().value;
+      if (oldestKey) {
+        rateLimitStore.delete(oldestKey);
+      }
+    }
     record = { timestamps: [] };
     rateLimitStore.set(key, record);
   }
@@ -70,34 +77,45 @@ export function checkRateLimit(key: string, limit: number, windowMs: number): Ra
 }
 
 /**
- * Obtiene la dirección IP confiable del cliente desde los encabezados HTTP del proxy
+ * Limpia el contador de límite de tasa para una clave (ej. tras login exitoso).
+ */
+export function resetRateLimit(key: string): void {
+  rateLimitStore.delete(key);
+}
+
+/**
+ * Obtiene la dirección IP confiable del cliente solo desde cabeceras de infraestructura verificada.
  */
 export function getClientIp(request: Request): string {
-  // 1. Vercel edge proxy garantizado (no manipulable por el cliente)
-  const vercelIp = request.headers.get('x-vercel-forwarded-for');
-  if (vercelIp) {
-    return vercelIp.split(',')[0].trim();
+  // 1. Vercel edge proxy garantizado (solo confiable si estamos ejecutando en Vercel)
+  if (process.env.VERCEL === '1') {
+    const vercelIp = request.headers.get('x-vercel-forwarded-for');
+    if (vercelIp) {
+      return vercelIp.split(',')[0].trim();
+    }
   }
 
-  // 2. Cloudflare Connecting IP
-  const cfConnectingIp = request.headers.get('cf-connecting-ip');
-  if (cfConnectingIp) {
-    return cfConnectingIp.trim();
+  // 2. Cloudflare Connecting IP (solo confiable tras Cloudflare)
+  if (process.env.CF_PAGES === '1' || process.env.TRUST_CF_HEADERS === 'true') {
+    const cfConnectingIp = request.headers.get('cf-connecting-ip');
+    if (cfConnectingIp) {
+      return cfConnectingIp.trim();
+    }
   }
 
-  // 3. X-Real-IP establecido por proxies confiables (Nginx/Traefik)
-  const realIp = request.headers.get('x-real-ip');
-  if (realIp) {
-    return realIp.trim();
-  }
+  // 3. Cabeceras estándar de proxy inverso confiable
+  if (process.env.VERCEL === '1' || process.env.TRUST_PROXY_HEADERS === 'true' || process.env.NODE_ENV !== 'production') {
+    const realIp = request.headers.get('x-real-ip');
+    if (realIp) {
+      return realIp.trim();
+    }
 
-  // 4. Fallback a X-Forwarded-For: tomar la última IP agregada por el proxy de entrada
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const ips = forwarded.split(',').map(ip => ip.trim()).filter(Boolean);
-    if (ips.length > 0) {
-      // La última IP es la adjuntada por el proxy inverso más cercano a la infraestructura
-      return ips[ips.length - 1];
+    const forwarded = request.headers.get('x-forwarded-for');
+    if (forwarded) {
+      const ips = forwarded.split(',').map(ip => ip.trim()).filter(Boolean);
+      if (ips.length > 0) {
+        return ips[ips.length - 1];
+      }
     }
   }
 

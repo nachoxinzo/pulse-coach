@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { getDb, initDb, seedUserData } from '@/lib/db';
-import { hashPassword, createSessionToken, COOKIE_NAME } from '@/lib/auth';
+import { hashPasswordAsync, createSessionToken, COOKIE_NAME, PRIVATE_NO_STORE_HEADERS } from '@/lib/auth';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
 const RegisterSchema = z.object({
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
         },
         {
           status: 429,
-          headers: { 'Retry-After': String(rateLimit.resetSeconds) },
+          headers: { ...PRIVATE_NO_STORE_HEADERS, 'Retry-After': String(rateLimit.resetSeconds) },
         }
       );
     }
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
     if (!parsed.success) {
       return NextResponse.json(
         { success: false, error: parsed.error.issues[0]?.message || 'Datos de registro inválidos.' },
-        { status: 400 }
+        { status: 400, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
@@ -59,12 +59,12 @@ export async function POST(request: Request) {
     if (existing.rows.length > 0) {
       return NextResponse.json(
         { success: false, error: 'Ya existe una cuenta registrada con este correo electrónico.' },
-        { status: 409 }
+        { status: 409, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
-    // Hashear contraseña con sal única
-    const passwordHash = hashPassword(password);
+    // Hashear contraseña de forma asíncrona con sal única
+    const passwordHash = await hashPasswordAsync(password);
     const userId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
 
@@ -85,15 +85,18 @@ export async function POST(request: Request) {
       primaryDevice: validDevice,
     });
 
-    const response = NextResponse.json({
-      success: true,
-      user: {
-        userId,
-        email: cleanEmail,
-        name: cleanName,
-        primaryDevice: validDevice,
+    const response = NextResponse.json(
+      {
+        success: true,
+        user: {
+          userId,
+          email: cleanEmail,
+          name: cleanName,
+          primaryDevice: validDevice,
+        },
       },
-    });
+      { headers: PRIVATE_NO_STORE_HEADERS }
+    );
 
     // Cookie segura HTTP-Only
     response.cookies.set(COOKIE_NAME, token, {
@@ -101,7 +104,7 @@ export async function POST(request: Request) {
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 14, // 14 días
+      maxAge: 60 * 60 * 24 * 7, // 7 días
     });
 
     return response;
@@ -109,7 +112,7 @@ export async function POST(request: Request) {
     console.error('Error en registro:', error);
     return NextResponse.json(
       { success: false, error: 'Ocurrió un error al procesar el registro. Inténtalo de nuevo más tarde.' },
-      { status: 500 }
+      { status: 500, headers: PRIVATE_NO_STORE_HEADERS }
     );
   }
 }

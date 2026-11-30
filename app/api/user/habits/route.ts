@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, PRIVATE_NO_STORE_HEADERS } from '@/lib/auth';
 import { initDb, updateUserHabit } from '@/lib/db';
 import { checkRateLimit } from '@/lib/rate-limit';
 
@@ -19,7 +19,10 @@ export async function POST(request: Request) {
   const user = await getCurrentUser();
 
   if (!user) {
-    return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
+    return NextResponse.json(
+      { success: false, error: 'No autorizado' },
+      { status: 401, headers: PRIVATE_NO_STORE_HEADERS }
+    );
   }
 
   // Rate limiting: máximo 60 actualizaciones de hábitos por minuto por usuario
@@ -27,7 +30,7 @@ export async function POST(request: Request) {
   if (!rateLimit.success) {
     return NextResponse.json(
       { success: false, error: `Demasiadas peticiones. Espera ${rateLimit.resetSeconds} segundos.` },
-      { status: 429, headers: { 'Retry-After': String(rateLimit.resetSeconds) } }
+      { status: 429, headers: { ...PRIVATE_NO_STORE_HEADERS, 'Retry-After': String(rateLimit.resetSeconds) } }
     );
   }
 
@@ -37,18 +40,22 @@ export async function POST(request: Request) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: 'Datos de hábito inválidos.', details: parsed.error.issues },
-        { status: 400 }
+        {
+          success: false,
+          error: 'Datos de hábito inválidos.',
+          ...(process.env.NODE_ENV !== 'production' ? { details: parsed.error.issues } : {}),
+        },
+        { status: 400, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
     const updated = await updateUserHabit(user.userId, parsed.data);
-    return NextResponse.json({ success: true, habit: updated });
+    return NextResponse.json({ success: true, habit: updated }, { headers: PRIVATE_NO_STORE_HEADERS });
   } catch (error: any) {
     console.error('Error al actualizar hábito:', error);
     return NextResponse.json(
       { success: false, error: 'Error interno al actualizar el hábito.' },
-      { status: 500 }
+      { status: 500, headers: PRIVATE_NO_STORE_HEADERS }
     );
   }
 }

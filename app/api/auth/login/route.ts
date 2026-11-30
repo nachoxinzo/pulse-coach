@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getDb, initDb } from '@/lib/db';
-import { verifyPassword, createSessionToken, COOKIE_NAME } from '@/lib/auth';
-import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { verifyPasswordAsync, DUMMY_PASSWORD_HASH, createSessionToken, COOKIE_NAME, PRIVATE_NO_STORE_HEADERS } from '@/lib/auth';
+import { checkRateLimit, resetRateLimit, getClientIp } from '@/lib/rate-limit';
 
 const LoginSchema = z.object({
   email: z.string().trim().email('Introduce un correo electrónico válido.').max(180),
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
         },
         {
           status: 429,
-          headers: { 'Retry-After': String(rateLimit.resetSeconds) },
+          headers: { ...PRIVATE_NO_STORE_HEADERS, 'Retry-After': String(rateLimit.resetSeconds) },
         }
       );
     }
@@ -33,24 +33,25 @@ export async function POST(request: Request) {
     if (!parsed.success) {
       return NextResponse.json(
         { success: false, error: parsed.error.issues[0]?.message || 'Datos de inicio de sesión inválidos.' },
-        { status: 400 }
+        { status: 400, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
     const { email, password } = parsed.data;
     const cleanEmail = email.toLowerCase();
 
-    // Rate limiting a nivel de cuenta para mitigar ataques de fuerza bruta distribuidos
-    const accountRateLimit = checkRateLimit(`login:acct:${cleanEmail}`, 5, 15 * 60 * 1000);
-    if (!accountRateLimit.success) {
+    // Limitar por combinación IP+cuenta antes de autenticar para evitar bloqueo DoS a terceros
+    const ipAcctKey = `login:ip-acct:${clientIp}:${cleanEmail}`;
+    const ipAcctRateLimit = checkRateLimit(ipAcctKey, 5, 15 * 60 * 1000);
+    if (!ipAcctRateLimit.success) {
       return NextResponse.json(
         {
           success: false,
-          error: `Esta cuenta ha superado el número de intentos fallidos permitidos. Espera ${accountRateLimit.resetSeconds} segundos por seguridad.`,
+          error: `Demasiados intentos para esta cuenta desde tu conexión. Espera ${ipAcctRateLimit.resetSeconds} segundos por seguridad.`,
         },
         {
           status: 429,
-          headers: { 'Retry-After': String(accountRateLimit.resetSeconds) },
+          headers: { ...PRIVATE_NO_STORE_HEADERS, 'Retry-After': String(ipAcctRateLimit.resetSeconds) },
         }
       );
     }
@@ -62,22 +63,34 @@ export async function POST(request: Request) {
       args: [cleanEmail],
     });
 
-    if (res.rows.length === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Credenciales incorrectas o usuario no encontrado.' },
-        { status: 401 }
-      );
-    }
-
     const user = res.rows[0];
-    const passwordValid = verifyPassword(password, String(user.password_hash));
+    // Ejecutar siempre verificación criptográfica (constante) aunque el correo no exista para evitar enumeración por tiempo
+    const storedHash = user ? String(user.password_hash) : DUMMY_PASSWORD_HASH;
+    const passwordValid = await verifyPasswordAsync(password, storedHash);
 
-    if (!passwordValid) {
+    if (!user || !passwordValid) {
+      const acctFailLimit = checkRateLimit(`login:acct-fail:${cleanEmail}`, 15, 15 * 60 * 1000);
+      if (!acctFailLimit.success) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Esta cuenta ha superado el número de intentos fallidos permitidos. Espera ${acctFailLimit.resetSeconds} segundos por seguridad.`,
+          },
+          {
+            status: 429,
+            headers: { ...PRIVATE_NO_STORE_HEADERS, 'Retry-After': String(acctFailLimit.resetSeconds) },
+          }
+        );
+      }
+
       return NextResponse.json(
         { success: false, error: 'Credenciales incorrectas o usuario no encontrado.' },
-        { status: 401 }
+        { status: 401, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
+
+    resetRateLimit(ipAcctKey);
+    resetRateLimit(`login:acct-fail:${cleanEmail}`);
 
     const sessionPayload = {
       userId: String(user.id),
@@ -88,17 +101,20 @@ export async function POST(request: Request) {
 
     const token = await createSessionToken(sessionPayload);
 
-    const response = NextResponse.json({
-      success: true,
-      user: sessionPayload,
-    });
+    const response = NextResponse.json(
+      {
+        success: true,
+        user: sessionPayload,
+      },
+      { headers: PRIVATE_NO_STORE_HEADERS }
+    );
 
     response.cookies.set(COOKIE_NAME, token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 14,
+      maxAge: 60 * 60 * 24 * 7,
     });
 
     return response;
@@ -106,7 +122,7 @@ export async function POST(request: Request) {
     console.error('Error en inicio de sesión:', error);
     return NextResponse.json(
       { success: false, error: 'Error interno al procesar el inicio de sesión.' },
-      { status: 500 }
+      { status: 500, headers: PRIVATE_NO_STORE_HEADERS }
     );
   }
 }

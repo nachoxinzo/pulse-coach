@@ -93,8 +93,9 @@ export function NonZeroTracker({
         <p className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Semana Actual</p>
         <div className="grid grid-cols-7 gap-2">
           {weekDayLabels.map((day, idx) => {
-            const isActive = habit.weeklyDaysActive[idx] || (idx === 3 && habit.todayCompleted);
-            const isToday = idx === 3; // Jueves en mock
+            const todayIdx = (new Date().getDay() + 6) % 7; // Lunes = 0 ... Domingo = 6
+            const isActive = habit.weeklyDaysActive[idx] || (idx === todayIdx && habit.todayCompleted);
+            const isToday = idx === todayIdx;
             return (
               <div 
                 key={day}

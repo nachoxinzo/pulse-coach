@@ -27,8 +27,9 @@ export async function getGarminClient(userId?: string): Promise<Garmin | null> {
         console.warn(`Aviso cargando tokens para usuario ${userId}:`, userTokenErr.message);
       }
 
-      // En entornos de producción multi-inquilino, NO permitir que un usuario sin tokens herede los del admin
-      if (process.env.NODE_ENV === 'production') {
+      // Nunca heredar tokens globales del host por defecto cuando se solicita un userId concreto;
+      // solo permitir fallback local explícito en desarrollo monousuario bajo ALLOW_DEV_GARMIN_FALLBACK=true
+      if (!(process.env.NODE_ENV !== 'production' && process.env.ALLOW_DEV_GARMIN_FALLBACK === 'true')) {
         return null;
       }
     }
@@ -183,46 +184,55 @@ export async function syncRealGarminData(userId: string): Promise<{
   });
 
   if (rawActivities && rawActivities.length > 0) {
-    // Limpiar actividades previas del usuario para que solo queden sus entrenamientos reales
-    await db.execute({
-      sql: 'DELETE FROM activities WHERE user_id = ?',
-      args: [userId],
-    });
-
-    for (const a of rawActivities) {
-      const sport = mapGarminSport(a.activityType?.typeKey, a.activityName);
-      const title = a.activityName || 'Entrenamiento Garmin';
-      const date = a.startTimeLocal ? a.startTimeLocal.slice(0, 16).replace('T', ' ') : 'Reciente';
-      const durationMin = Math.round((a.duration || 0) / 60);
-      const distanceKm = a.distance ? Number((a.distance / 1000).toFixed(2)) : null;
-      const avgHr = a.averageHR || 135;
-      const maxHr = a.maxHR || 165;
-      const calories = a.calories || Math.round(durationMin * 8.5);
-      const elevationGainM = a.elevationGain ? Math.round(a.elevationGain) : null;
-      const avgPaceOrSpeed = formatPaceOrSpeed(sport, a.averageSpeed);
-
-      await db.execute({
-        sql: `
-          INSERT INTO activities (
-            id, user_id, source, sport, title, date, duration_min, distance_km, avg_hr, max_hr, calories, elevation_gain_m, avg_pace_or_speed
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `,
-        args: [
-          `garmin-${a.activityId}`,
-          userId,
-          'garmin',
-          sport,
-          title,
-          date,
-          durationMin,
-          distanceKm,
-          avgHr,
-          maxHr,
-          calories,
-          elevationGainM,
-          avgPaceOrSpeed || null,
-        ],
+    const tx = await db.transaction('write');
+    try {
+      // Limpiar actividades previas del usuario dentro de la misma transacción para evitar borrados parciales
+      await tx.execute({
+        sql: 'DELETE FROM activities WHERE user_id = ?',
+        args: [userId],
       });
+
+      const userPrefix = userId.slice(0, 8);
+      for (const a of rawActivities) {
+        const sport = mapGarminSport(a.activityType?.typeKey, a.activityName);
+        const title = a.activityName || 'Entrenamiento Garmin';
+        const date = a.startTimeLocal ? a.startTimeLocal.slice(0, 16).replace('T', ' ') : 'Reciente';
+        const durationMin = Math.round((a.duration || 0) / 60);
+        const distanceKm = a.distance ? Number((a.distance / 1000).toFixed(2)) : null;
+        const avgHr = a.averageHR || 135;
+        const maxHr = a.maxHR || 165;
+        const calories = a.calories || Math.round(durationMin * 8.5);
+        const elevationGainM = a.elevationGain ? Math.round(a.elevationGain) : null;
+        const avgPaceOrSpeed = formatPaceOrSpeed(sport, a.averageSpeed);
+
+        await tx.execute({
+          sql: `
+            INSERT INTO activities (
+              id, user_id, source, sport, title, date, duration_min, distance_km, avg_hr, max_hr, calories, elevation_gain_m, avg_pace_or_speed
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `,
+          args: [
+            `garmin-${userPrefix}-${a.activityId}`,
+            userId,
+            'garmin',
+            sport,
+            title,
+            date,
+            durationMin,
+            distanceKm,
+            avgHr,
+            maxHr,
+            calories,
+            elevationGainM,
+            avgPaceOrSpeed || null,
+          ],
+        });
+      }
+
+      await tx.commit();
+    } catch (err) {
+      await tx.rollback();
+      throw err;
     }
   }
 

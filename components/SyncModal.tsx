@@ -27,7 +27,6 @@ type TabType = 'garmin' | 'coros' | 'igpsport' | 'strava';
 
 export function SyncModal({ isOpen, onClose, onSyncSuccess, initialTab = 'coros' }: SyncModalProps) {
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
-  const [stravaToken, setStravaToken] = useState('');
   const [isSyncingGarmin, setIsSyncingGarmin] = useState(false);
   const [syncStatusMsg, setSyncStatusMsg] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
@@ -343,15 +342,8 @@ export function SyncModal({ isOpen, onClose, onSyncSuccess, initialTab = 'coros'
                 </span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Strava actúa como pasarela universal para conectar dispositivos de cualquier marca sin necesidad de cuenta premium.
+                Strava actúa como pasarela universal para conectar dispositivos de cualquier marca sin necesidad de cuenta premium. Por seguridad, nunca pegues secretos OAuth en el navegador: exporta tus rutas GPX/TCX e impórtalas de forma privada.
               </p>
-              <input
-                type="text"
-                placeholder="Strava OAuth Token / Client Secret (Opcional)"
-                value={stravaToken}
-                onChange={(e) => setStravaToken(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-cyan-500"
-              />
             </div>
 
             <div className="flex items-center justify-between text-xs pt-1">

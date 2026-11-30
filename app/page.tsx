@@ -43,6 +43,31 @@ export default function Home() {
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isFuelingModalOpen, setIsFuelingModalOpen] = useState(false);
 
+  // Limpiar almacenamiento local sensible al cerrar o cambiar de cuenta (conservando pulse_theme)
+  const clearClientUserStorage = () => {
+    try {
+      const userScopedKeys = [
+        'pulse_coach_habit',
+        'pulse_gear_items',
+        'pulse_club_members',
+        'pulse_user_weight_kg',
+        'pulse_food_strategy',
+        'pulse_user_ftp',
+        'pulse_user_prs',
+      ];
+      userScopedKeys.forEach((key) => localStorage.removeItem(key));
+    } catch {
+      // Ignorar errores de acceso a localStorage
+    }
+    try {
+      if (typeof window !== 'undefined' && window.indexedDB) {
+        window.indexedDB.deleteDatabase('pulse_heatmap_db');
+      }
+    } catch {
+      // Ignorar errores al limpiar IndexedDB
+    }
+  };
+
   // Cargar datos del usuario autenticado desde el servidor
   const loadUserData = async () => {
     try {
@@ -54,9 +79,19 @@ export default function Home() {
           if (data.metrics) setMetrics(data.metrics);
           if (data.activities) setActivities(data.activities);
           if (data.habit) setHabit(data.habit);
-        } else if (data.activities && data.activities.length > 0) {
-          setActivities(data.activities);
+        } else {
+          if (data.activities && data.activities.length > 0) {
+            setActivities(data.activities);
+          }
           if (data.metrics) setMetrics(data.metrics);
+          try {
+            const savedHabit = localStorage.getItem('pulse_coach_habit');
+            if (savedHabit) {
+              setHabit(JSON.parse(savedHabit));
+            }
+          } catch {
+            // Ignorar si falla lectura
+          }
         }
       }
     } catch (err) {
@@ -71,13 +106,15 @@ export default function Home() {
   const handleLogout = async () => {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
+    } catch (err) {
+      console.error('Error al cerrar sesión:', err);
+    } finally {
+      clearClientUserStorage();
       setCurrentUser(null);
       setIsDemoMode(false);
       setMetrics(INITIAL_BIOMETRICS);
       setActivities(RECENT_ACTIVITIES);
       setHabit(INITIAL_NON_ZERO_HABIT);
-    } catch (err) {
-      console.error('Error al cerrar sesión:', err);
     }
   };
 
@@ -87,6 +124,9 @@ export default function Home() {
   };
 
   const handleAuthSuccess = (user: UserSessionPayload, isNewUser?: boolean) => {
+    if (currentUser?.userId !== user.userId) {
+      clearClientUserStorage();
+    }
     setCurrentUser(user);
     setIsDemoMode(false);
     loadUserData();
@@ -107,20 +147,16 @@ export default function Home() {
   const [routeDistanceKm, setRouteDistanceKm] = useState<number>(8);
   const [routeMode, setRouteMode] = useState<'loop' | 'database' | 'heatmap'>('loop');
 
-  // Persistir en localStorage si está disponible
-  useEffect(() => {
-    try {
-      const savedHabit = localStorage.getItem('pulse_coach_habit');
-      if (savedHabit) {
-        setHabit(JSON.parse(savedHabit));
-      }
-    } catch {
-      // Ignorar si falla lectura
-    }
-  }, []);
-
   const saveHabitState = (newHabit: NonZeroHabit) => {
     setHabit(newHabit);
+    if (currentUser) {
+      fetch('/api/user/habits', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newHabit),
+      }).catch((err) => console.warn('Aviso guardando hábito en servidor:', err));
+      return;
+    }
     try {
       localStorage.setItem('pulse_coach_habit', JSON.stringify(newHabit));
     } catch {

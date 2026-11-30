@@ -55,7 +55,9 @@ export async function fetchHourlyWeatherForecast(
   targetDate: Date
 ): Promise<HourlyWeatherForecast> {
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m&forecast_days=7&timezone=auto`;
+    const safeLat = lat.toFixed(2);
+    const safeLng = lng.toFixed(2);
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${safeLat}&longitude=${safeLng}&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m&forecast_days=7&timezone=auto`;
     const res = await fetch(url);
     if (!res.ok) throw new Error('Error al consultar Open-Meteo');
     const data = await res.json();
@@ -91,10 +93,13 @@ export async function fetchHourlyWeatherForecast(
     const wCode = hourly.weather_code[closestIdx] ?? 0;
 
     let condition = 'Despejado / Soleado';
-    if (wCode >= 1 && wCode <= 3) condition = 'Intervalos Nubosos';
+    if (wCode >= 95) condition = 'Tormenta Eléctrica';
+    else if (wCode >= 85 && wCode <= 86) condition = 'Chubascos de Nieve';
+    else if (wCode >= 80 && wCode <= 82) condition = 'Chubascos';
+    else if (wCode >= 71 && wCode <= 77) condition = 'Nieve';
     else if (wCode >= 51 && wCode <= 67) condition = 'Lluvia / Llovizna';
-    else if (wCode >= 71) condition = 'Nieve';
-    else if (wCode >= 80) condition = 'Chubascos';
+    else if (wCode >= 45 && wCode <= 48) condition = 'Niebla';
+    else if (wCode >= 1 && wCode <= 3) condition = 'Intervalos Nubosos';
 
     // Categorizar temperatura para el modelo de sudoración
     let category: WeatherType = 'moderate';

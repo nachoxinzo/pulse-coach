@@ -7,7 +7,11 @@ let clientInstance: Client | null = null;
 
 export function getDb(): Client {
   if (!clientInstance) {
-    const url = process.env.TURSO_DATABASE_URL || 'file:pulse_coach_v2.db';
+    const envUrl = process.env.TURSO_DATABASE_URL;
+    if (process.env.NODE_ENV === 'production' && !envUrl) {
+      throw new Error('FATAL SECURITY ERROR: TURSO_DATABASE_URL obligatoria en entorno de producción.');
+    }
+    const url = envUrl || 'file:pulse_coach_v2.db';
     const authToken = process.env.TURSO_AUTH_TOKEN;
     clientInstance = createClient({ url, authToken });
   }
@@ -133,7 +137,10 @@ export async function initDb(): Promise<void> {
     )
   `);
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_gear_user ON gear (user_id)`);
-  })();
+  })().catch((err) => {
+    initDbPromise = null;
+    throw err;
+  });
 
   return initDbPromise;
 }
@@ -456,6 +463,13 @@ export async function getUserGear(userId: string): Promise<GearItem[]> {
   });
 }
 
+export class GearOwnershipError extends Error {
+  constructor(gearId: string) {
+    super(`No autorizado para modificar el equipamiento ${gearId}`);
+    this.name = 'GearOwnershipError';
+  }
+}
+
 /**
  * Guarda o actualiza la lista de equipamiento de un usuario con validación estricta de propiedad (Anti-BOLA)
  */
@@ -472,7 +486,7 @@ export async function saveUserGear(userId: string, items: GearItem[]): Promise<v
 
     if (checkOwner.rows.length > 0 && String(checkOwner.rows[0].user_id) !== userId) {
       console.warn(`[SECURITY ALERT] Intento de IDOR/BOLA evitado: usuario ${userId} intentó modificar gear ${item.id} de otro usuario.`);
-      continue;
+      throw new GearOwnershipError(item.id);
     }
 
     // 2. Inserción con cláusula WHERE en ON CONFLICT para garantizar aislamiento

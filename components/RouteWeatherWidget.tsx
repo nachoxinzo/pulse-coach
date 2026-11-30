@@ -43,7 +43,9 @@ export function RouteWeatherWidget({ lat, lng, locationName = 'Punto del Recorri
     async function fetchWeather() {
       setIsLoading(true);
       try {
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m`;
+        const safeLat = Number(lat.toFixed(2));
+        const safeLng = Number(lng.toFixed(2));
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${safeLat}&longitude=${safeLng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m`;
         const res = await fetch(url);
         if (res.ok) {
           const data = await res.json();
@@ -51,10 +53,13 @@ export function RouteWeatherWidget({ lat, lng, locationName = 'Punto del Recorri
           if (curr && isMounted) {
             const wCode = curr.weather_code || 0;
             let condition = 'Despejado / Soleado';
-            if (wCode >= 1 && wCode <= 3) condition = 'Intervalos Nubosos';
+            if (wCode >= 95) condition = 'Tormenta Eléctrica';
+            else if (wCode >= 85 && wCode <= 86) condition = 'Chubascos de Nieve';
+            else if (wCode >= 80 && wCode <= 82) condition = 'Chubascos Dispersos';
+            else if (wCode >= 71 && wCode <= 77) condition = 'Nieve o Granizo';
             else if (wCode >= 51 && wCode <= 67) condition = 'Llovizna / Lluvia Débil';
-            else if (wCode >= 71) condition = 'Nieve o Granizo';
-            else if (wCode >= 80) condition = 'Chubascos Dispersos';
+            else if (wCode >= 45 && wCode <= 48) condition = 'Niebla';
+            else if (wCode >= 1 && wCode <= 3) condition = 'Intervalos Nubosos';
 
             // Recomendación de ropa
             let gear = 'Camiseta técnica transpirable estándar.';

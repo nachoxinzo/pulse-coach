@@ -1,0 +1,11 @@
+tokens/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+.env.*
+!.env.example
+scripts/
+node_modules/
+.next/

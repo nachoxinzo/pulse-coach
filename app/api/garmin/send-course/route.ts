@@ -1,21 +1,41 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, PRIVATE_NO_STORE_HEADERS } from '@/lib/auth';
 import { getGarminClient } from '@/lib/garmin-sync';
 import { checkRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
+const CoursePointSchema = z.object({
+  name: z.string().trim().min(1).max(40).default('Punto'),
+  pointType: z.union([z.number().int().min(0).max(50), z.string().max(24)]).optional(),
+  garminPointType: z.number().int().min(0).max(50).optional(),
+  distanceMeters: z.number().finite().min(0).max(1000000).optional(),
+  distance: z.number().finite().min(0).max(1000000).optional(),
+  lat: z.number().finite().min(-90).max(90).optional(),
+  latitude: z.number().finite().min(-90).max(90).optional(),
+  lng: z.number().finite().min(-180).max(180).optional(),
+  longitude: z.number().finite().min(-180).max(180).optional(),
+  elevationM: z.number().finite().min(-500).max(9000).optional(),
+  elevation: z.number().finite().min(-500).max(9000).optional(),
+}).refine(
+  (cp) => (typeof cp.lat === 'number' || typeof cp.latitude === 'number') && (typeof cp.lng === 'number' || typeof cp.longitude === 'number'),
+  { message: 'Cada CoursePoint debe incluir latitud y longitud válidas.' }
+);
+
 const SendCourseSchema = z.object({
   name: z.string().trim().min(1, 'El nombre de la ruta es obligatorio.').max(80),
   sport: z.string().max(40).optional(),
-  coordinates: z.array(z.tuple([z.number(), z.number()])).max(10000).optional(),
+  coordinates: z.array(z.tuple([
+    z.number().finite().min(-90).max(90),
+    z.number().finite().min(-180).max(180),
+  ])).max(10000).optional(),
   elevationProfile: z.array(z.object({
-    distanceKm: z.number().optional(),
-    elevationM: z.number().optional(),
+    distanceKm: z.number().finite().min(0).optional(),
+    elevationM: z.number().finite().min(-500).max(9000).optional(),
   })).max(10000).optional(),
   gpxContent: z.string().max(2 * 1024 * 1024, 'El archivo GPX no puede superar 2MB.').optional(),
-  coursePoints: z.array(z.any()).max(500).optional(),
+  coursePoints: z.array(CoursePointSchema).max(500).optional(),
 }).refine(data => data.coordinates || data.gpxContent, {
   message: 'Se requieren coordenadas georreferenciadas o archivo GPX.',
 });
@@ -52,7 +72,7 @@ function parseRawPointsFromGpx(gpx: string): { latitude: number; longitude: numb
 
     const lat = parseFloat(latMatch[1]);
     const lon = parseFloat(lonMatch[1]);
-    if (isNaN(lat) || isNaN(lon)) continue;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
 
     const eleMatch = inner.match(/<ele>(-?\d+(?:\.\d+)?)<\/ele>/i);
     const ele = eleMatch ? parseFloat(eleMatch[1]) : 620;
@@ -60,7 +80,7 @@ function parseRawPointsFromGpx(gpx: string): { latitude: number; longitude: numb
     points.push({
       latitude: Number(lat.toFixed(6)),
       longitude: Number(lon.toFixed(6)),
-      elevation: isNaN(ele) ? 620 : Math.round(ele),
+      elevation: !Number.isFinite(ele) ? 620 : Math.round(ele),
     });
   }
   return points;
@@ -72,7 +92,7 @@ export async function POST(request: Request) {
     if (!user) {
       return NextResponse.json(
         { success: false, error: 'Acceso no autorizado. Inicia sesión para transferir trayectos a Garmin.' },
-        { status: 401 }
+        { status: 401, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
@@ -81,7 +101,7 @@ export async function POST(request: Request) {
     if (!rateLimit.success) {
       return NextResponse.json(
         { success: false, error: `Límite de envíos excedido. Espera ${rateLimit.resetSeconds} segundos antes de enviar otro trayecto.` },
-        { status: 429, headers: { 'Retry-After': String(rateLimit.resetSeconds) } }
+        { status: 429, headers: { ...PRIVATE_NO_STORE_HEADERS, 'Retry-After': String(rateLimit.resetSeconds) } }
       );
     }
 
@@ -91,7 +111,7 @@ export async function POST(request: Request) {
     if (!parsed.success) {
       return NextResponse.json(
         { success: false, error: parsed.error.issues[0]?.message || 'Datos de ruta incompletos o inválidos.' },
-        { status: 400 }
+        { status: 400, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
@@ -104,7 +124,7 @@ export async function POST(request: Request) {
           success: false, 
           error: 'No hay sesión activa de Garmin Connect vinculada a tu cuenta de usuario. Por favor verifica tus credenciales.' 
         },
-        { status: 401 }
+        { status: 401, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
@@ -149,7 +169,7 @@ export async function POST(request: Request) {
     if (rawPoints.length < 2) {
       return NextResponse.json(
         { success: false, error: 'La ruta no contiene suficientes puntos georreferenciados válidos.' },
-        { status: 400 }
+        { status: 400, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
@@ -184,18 +204,29 @@ export async function POST(request: Request) {
     });
 
     // Formatear CoursePoints de nutrición e hidratación si han sido suministrados
-    const formattedCoursePoints = Array.isArray(rawCoursePoints) ? rawCoursePoints.map((cp: any) => ({
-      name: String(cp.name || 'Punto').slice(0, 32),
-      pointType: typeof cp.garminPointType === 'number' 
-        ? cp.garminPointType 
-        : (typeof cp.pointType === 'number' 
-            ? cp.pointType 
-            : (cp.pointType === 'Water' ? 2 : cp.pointType === 'Food' ? 3 : 1)),
-      distance: Number(cp.distanceMeters || cp.distance || 0),
-      latitude: Number(Number(cp.lat || cp.latitude).toFixed(6)),
-      longitude: Number(Number(cp.lng || cp.longitude).toFixed(6)),
-      elevation: Math.round(Number(cp.elevationM || cp.elevation || 0)),
-    })) : [];
+    const formattedCoursePoints = Array.isArray(rawCoursePoints)
+      ? rawCoursePoints.map((cp) => {
+          const latVal = cp.lat ?? cp.latitude ?? 0;
+          const lngVal = cp.lng ?? cp.longitude ?? 0;
+          return {
+            name: String(cp.name || 'Punto').slice(0, 32),
+            pointType:
+              typeof cp.garminPointType === 'number'
+                ? cp.garminPointType
+                : typeof cp.pointType === 'number'
+                ? cp.pointType
+                : cp.pointType === 'Water'
+                ? 2
+                : cp.pointType === 'Food'
+                ? 3
+                : 1,
+            distance: Number(cp.distanceMeters ?? cp.distance ?? 0),
+            latitude: Number(latVal.toFixed(6)),
+            longitude: Number(lngVal.toFixed(6)),
+            elevation: Math.round(Number(cp.elevationM ?? cp.elevation ?? 0)),
+          };
+        })
+      : [];
 
     // Construcción del payload oficial de Garmin Connect con todos los campos de elevación y distancia requeridos
     const coursePayload = {
@@ -233,25 +264,28 @@ export async function POST(request: Request) {
     const courseId = result?.courseId || result?.id;
     const courseUrl = courseId ? `https://connect.garmin.com/modern/course/${courseId}` : undefined;
 
-    return NextResponse.json({
-      success: true,
-      courseId,
-      courseUrl,
-      distanceMeters: coursePayload.distanceMeter,
-      elevationGainMeters: coursePayload.elevationGainMeter,
-      coursePointsCount: formattedCoursePoints.length,
-      message: formattedCoursePoints.length > 0
-        ? `¡Trayecto enviado a Garmin Connect con ${formattedCoursePoints.length} avisos de nutrición e hidratación programados!`
-        : '¡Trayecto enviado con éxito a tu cuenta de Garmin Connect con distancia y desnivel oficial!',
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        courseId,
+        courseUrl,
+        distanceMeters: coursePayload.distanceMeter,
+        elevationGainMeters: coursePayload.elevationGainMeter,
+        coursePointsCount: formattedCoursePoints.length,
+        message: formattedCoursePoints.length > 0
+          ? `¡Trayecto enviado a Garmin Connect con ${formattedCoursePoints.length} avisos de nutrición e hidratación programados!`
+          : '¡Trayecto enviado con éxito a tu cuenta de Garmin Connect con distancia y desnivel oficial!',
+      },
+      { headers: PRIVATE_NO_STORE_HEADERS }
+    );
   } catch (error: any) {
     console.error('Error enviando curso a Garmin:', error);
     return NextResponse.json(
-      { 
-        success: false, 
-        error: 'Ocurrió un error al procesar o enviar el trayecto a Garmin Connect.' 
+      {
+        success: false,
+        error: 'Ocurrió un error al procesar o enviar el trayecto a Garmin Connect.',
       },
-      { status: 500 }
+      { status: 500, headers: PRIVATE_NO_STORE_HEADERS }
     );
   }
 }

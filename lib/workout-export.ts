@@ -8,6 +8,15 @@ export interface WorkoutExportResult {
   message: string;
 }
 
+function escapeXml(str: string): string {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 /**
  * Genera el archivo de entrenamiento estructurado en formato ZWO / FIT Workout
  * compatible con relojes Garmin Connect, COROS Training Hub, Wahoo y Zwift
@@ -31,20 +40,23 @@ export function generateStructuredWorkoutContent(plan: DailyWorkoutPlan, userMax
     else if (step.intensity.includes('Z4')) powerFraction = 0.95;
     else if (step.intensity.includes('Z5')) powerFraction = 1.05;
 
+    const escapedInstruction = escapeXml(step.instruction);
+    const escapedStepName = escapeXml(step.name);
+
     if (idx === 0 && step.intensity.includes('Z1')) {
-      zwoSteps += `    <Warmup Duration="${durationSec}" PowerLow="0.50" PowerHigh="0.65">\n      <textevent message="${step.instruction.replace(/"/g, "'")}" />\n    </Warmup>\n`;
+      zwoSteps += `    <Warmup Duration="${durationSec}" PowerLow="0.50" PowerHigh="0.65">\n      <textevent message="${escapedInstruction}" />\n    </Warmup>\n`;
     } else if (idx === plan.steps.length - 1 && (step.intensity.includes('Z1') || step.intensity.includes('Recuperación'))) {
-      zwoSteps += `    <Cooldown Duration="${durationSec}" PowerLow="0.65" PowerHigh="0.50">\n      <textevent message="${step.instruction.replace(/"/g, "'")}" />\n    </Cooldown>\n`;
+      zwoSteps += `    <Cooldown Duration="${durationSec}" PowerLow="0.65" PowerHigh="0.50">\n      <textevent message="${escapedInstruction}" />\n    </Cooldown>\n`;
     } else {
-      zwoSteps += `    <SteadyState Duration="${durationSec}" Power="${powerFraction}">\n      <textevent message="${step.name}: ${step.instruction.replace(/"/g, "'")}" />\n    </SteadyState>\n`;
+      zwoSteps += `    <SteadyState Duration="${durationSec}" Power="${powerFraction}">\n      <textevent message="${escapedStepName}: ${escapedInstruction}" />\n    </SteadyState>\n`;
     }
   });
 
   const zwoXml = `<?xml version="1.0" encoding="UTF-8"?>
 <workout_file>
   <author>Pulse Coach AI</author>
-  <name>${plan.title}</name>
-  <description>${plan.rationale}</description>
+  <name>${escapeXml(plan.title)}</name>
+  <description>${escapeXml(plan.rationale)}</description>
   <sportType>${plan.sport === 'running' || plan.sport === 'trail' ? 'run' : 'bike'}</sportType>
   <workout>
 ${zwoSteps}  </workout>

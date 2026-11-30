@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, PRIVATE_NO_STORE_HEADERS } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { 
   initDb, 
@@ -29,21 +29,22 @@ const BiometricsUpdateSchema = z.object({
   vo2Max: z.number().int().min(10).max(95).optional(),
 }).strict();
 
-export async function GET(request: Request) {
+export async function GET() {
   await initDb();
   const user = await getCurrentUser();
-  const { searchParams } = new URL(request.url);
-  const forceSync = searchParams.get('sync') === 'true' || searchParams.get('refresh') === 'true';
 
   // Si no hay usuario autenticado, devolver datos mock de demostración seguros sin exponer datos de ningún usuario
   if (!user) {
-    return NextResponse.json({
-      authenticated: false,
-      user: null,
-      metrics: INITIAL_BIOMETRICS,
-      activities: RECENT_ACTIVITIES,
-      habit: INITIAL_NON_ZERO_HABIT,
-    });
+    return NextResponse.json(
+      {
+        authenticated: false,
+        user: null,
+        metrics: INITIAL_BIOMETRICS,
+        activities: RECENT_ACTIVITIES,
+        habit: INITIAL_NON_ZERO_HABIT,
+      },
+      { headers: PRIVATE_NO_STORE_HEADERS }
+    );
   }
 
   const targetUserId = user.userId;
@@ -53,39 +54,19 @@ export async function GET(request: Request) {
     metrics = await getUserBiometrics(targetUserId);
   }
 
-  let activities = await getUserActivities(targetUserId);
-  const isMock = activities.some((a) => a.id.startsWith('act-'));
-
-  // Calcular si la sincronización está obsoleta (más de 15 minutos sin refresco o datos iniciales vacíos/mock)
-  const lastSyncTime = metrics?.updatedAt ? new Date(metrics.updatedAt).getTime() : 0;
-  const isStale = lastSyncTime === 0 || (Date.now() - lastSyncTime > 15 * 60 * 1000);
-
-  // Solo sincronizar si el usuario lo solicita explícitamente (forceSync) o si tiene sesión Garmin propia y datos obsoletos
-  if (forceSync || (isStale && !isMock)) {
-    try {
-      const { getGarminClient, syncRealGarminData } = await import('@/lib/garmin-sync');
-      const hasGarmin = await getGarminClient(targetUserId);
-      if (hasGarmin) {
-        const syncRes = await syncRealGarminData(targetUserId);
-        if (syncRes.success) {
-          activities = await getUserActivities(targetUserId);
-          metrics = await getUserBiometrics(targetUserId);
-        }
-      }
-    } catch (e) {
-      console.warn('Auto-sync Garmin en user/data:', e);
-    }
-  }
-
+  const activities = await getUserActivities(targetUserId);
   const habit = await getUserHabit(targetUserId);
 
-  return NextResponse.json({
-    authenticated: true,
-    user: user,
-    metrics: metrics || INITIAL_BIOMETRICS,
-    activities: activities.length > 0 ? activities : RECENT_ACTIVITIES,
-    habit: habit || INITIAL_NON_ZERO_HABIT,
-  });
+  return NextResponse.json(
+    {
+      authenticated: true,
+      user: user,
+      metrics: metrics || INITIAL_BIOMETRICS,
+      activities: activities.length > 0 ? activities : RECENT_ACTIVITIES,
+      habit: habit || INITIAL_NON_ZERO_HABIT,
+    },
+    { headers: PRIVATE_NO_STORE_HEADERS }
+  );
 }
 
 export async function PUT(request: Request) {
@@ -93,7 +74,10 @@ export async function PUT(request: Request) {
   const user = await getCurrentUser();
 
   if (!user) {
-    return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
+    return NextResponse.json(
+      { success: false, error: 'No autorizado' },
+      { status: 401, headers: PRIVATE_NO_STORE_HEADERS }
+    );
   }
 
   // Rate limiting: máximo 60 actualizaciones biométricas por minuto por usuario
@@ -101,7 +85,7 @@ export async function PUT(request: Request) {
   if (!rateLimit.success) {
     return NextResponse.json(
       { success: false, error: `Demasiadas peticiones. Espera ${rateLimit.resetSeconds} segundos.` },
-      { status: 429, headers: { 'Retry-After': String(rateLimit.resetSeconds) } }
+      { status: 429, headers: { ...PRIVATE_NO_STORE_HEADERS, 'Retry-After': String(rateLimit.resetSeconds) } }
     );
   }
 
@@ -111,17 +95,24 @@ export async function PUT(request: Request) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { success: false, error: 'Datos de métricas biométricas inválidos.', details: parsed.error.issues },
-        { status: 400 }
+        {
+          success: false,
+          error: 'Datos de métricas biométricas inválidos.',
+          ...(process.env.NODE_ENV !== 'production' ? { details: parsed.error.issues } : {}),
+        },
+        { status: 400, headers: PRIVATE_NO_STORE_HEADERS }
       );
     }
 
     await updateUserBiometrics(user.userId, parsed.data);
     const updated = await getUserBiometrics(user.userId);
 
-    return NextResponse.json({ success: true, metrics: updated });
+    return NextResponse.json({ success: true, metrics: updated }, { headers: PRIVATE_NO_STORE_HEADERS });
   } catch (error: any) {
     console.error('Error al actualizar datos de usuario:', error);
-    return NextResponse.json({ success: false, error: 'Error interno al actualizar los datos biométricos.' }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: 'Error interno al actualizar los datos biométricos.' },
+      { status: 500, headers: PRIVATE_NO_STORE_HEADERS }
+    );
   }
 }
