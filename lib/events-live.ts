@@ -33,7 +33,25 @@ interface RawDiscoveredEvent {
 }
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
+const DETAIL_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const livePortalCache = new Map<string, { expiresAt: number; data: RawDiscoveredEvent[] }>();
+
+interface SportmaniacsModality {
+  title: string;
+  distanceKm: number | null;
+  elevationGainM?: number;
+  label: string;
+}
+
+interface SportmaniacsDetailEnrichment {
+  modalities: SportmaniacsModality[];
+  locality?: string;
+  region?: string;
+  priceText?: string;
+  scheduleNote?: string;
+}
+
+const detailCache = new Map<string, { expiresAt: number; data: SportmaniacsDetailEnrichment }>();
 
 const MONTHS_ES_SHORT: Record<string, string> = {
   ene: '01',
@@ -129,8 +147,13 @@ function decodeHtmlEntities(input: string): string {
     .trim();
 }
 
-export function inferSportFromText(text: string): SportType {
-  const norm = normalizeText(text);
+export function inferSportFromText(
+  text: string,
+  options?: { maxDistanceKm?: number; maxElevationM?: number; modalityNames?: string[] }
+): SportType {
+  const combinedText = [text, ...(options?.modalityNames || [])].join(' ');
+  const norm = normalizeText(combinedText);
+
   if (
     norm.includes('btt') ||
     norm.includes('mtb') ||
@@ -138,22 +161,13 @@ export function inferSportFromText(text: string): SportType {
     norm.includes('mountain bike') ||
     norm.includes('xc marathon') ||
     norm.includes('bike marathon') ||
-    norm.includes('san silveira btt')
+    norm.includes('san silveira btt') ||
+    norm.includes('bicicleta de montana') ||
+    norm.includes('en bici')
   ) {
     return 'mtb';
   }
-  if (
-    norm.includes('trail') ||
-    norm.includes('montana') ||
-    norm.includes('andaina') ||
-    norm.includes('ultra') ||
-    norm.includes('skyrun') ||
-    norm.includes('vertical') ||
-    norm.includes('subida o') ||
-    norm.includes('subida ao')
-  ) {
-    return 'trail';
-  }
+
   if (
     norm.includes('ciclismo') ||
     norm.includes('gran fondo') ||
@@ -164,16 +178,63 @@ export function inferSportFromText(text: string): SportType {
   ) {
     return 'cycling';
   }
+
+  if (
+    norm.includes('trail') ||
+    norm.includes('skyrun') ||
+    norm.includes('vertical') ||
+    norm.includes('subida o') ||
+    norm.includes('subida ao') ||
+    (norm.includes('ultra') && !norm.includes('ultrabike'))
+  ) {
+    return 'trail';
+  }
+
+  const normTitle = normalizeText(text);
+  const hasRunningKeyword =
+    normTitle.includes('carreira') ||
+    normTitle.includes('carrera') ||
+    normTitle.includes('running') ||
+    normTitle.includes('maraton') ||
+    normTitle.includes('milla') ||
+    normTitle.includes('san silvestre') ||
+    normTitle.includes('cross');
+
+  // "Marcha" / "Ruta Curta" / "Ruta Longa" sin etiquetas de running ni andaina suele ser BTT o Gran Fondo según longitud
+  const looksLikeMarchaOrRuta =
+    norm.includes('marcha') ||
+    norm.includes('ruta curta') ||
+    norm.includes('ruta longa') ||
+    norm.includes('ruta corta') ||
+    norm.includes('ruta larga');
+
+  if (looksLikeMarchaOrRuta && !hasRunningKeyword && !normTitle.includes('andaina')) {
+    const maxDist = options?.maxDistanceKm || 0;
+    const maxElev = options?.maxElevationM || 0;
+    if (maxDist >= 80) return 'cycling';
+    if (maxDist >= 22) return 'mtb';
+    if (maxDist >= 8 && maxElev >= 300) return 'trail';
+  }
+
+  if (norm.includes('andaina') && !hasRunningKeyword) {
+    return 'trail';
+  }
+
+  if (hasRunningKeyword || norm.includes('carreira') || norm.includes('carrera')) {
+    return 'running';
+  }
+
   return 'running';
 }
 
-export function inferDistanceKmFromText(text: string, sport: SportType): number {
+export function extractExplicitDistanceKm(text: string): number | null {
   const norm = normalizeText(text);
   if (norm.includes('media maraton') || norm.includes('21k') || norm.includes('21 km')) return 21.1;
   if (norm.includes('maraton') && !norm.includes('media')) return 42.2;
   if (norm.includes('10k') || norm.includes('10 km') || norm.includes('10.000')) return 10;
-  if (norm.includes('5k') || norm.includes('5 km') || norm.includes('san silvestre')) return 5;
-  if (norm.includes('milla')) return 1.6;
+  if (norm.includes('5k') || norm.includes('5 km')) return 5;
+  if (norm.includes('san silvestre') && !norm.includes('btt') && !norm.includes('mtb')) return 5;
+  if (norm.includes('milla') && !norm.includes('btt') && !norm.includes('mtb')) return 1.6;
 
   const kmMatch = norm.match(/(\d+(?:[.,]\d+)?)\s*(?:km|k\b)/);
   if (kmMatch) {
@@ -182,6 +243,13 @@ export function inferDistanceKmFromText(text: string, sport: SportType): number 
       return Number(val.toFixed(1));
     }
   }
+
+  return null;
+}
+
+export function inferDistanceKmFromText(text: string, sport: SportType): number {
+  const explicit = extractExplicitDistanceKm(text);
+  if (explicit !== null) return explicit;
 
   switch (sport) {
     case 'mtb':
@@ -240,6 +308,125 @@ function normalizeIsoDate(raw: string): string | null {
   return `${m[1]}-${String(parseInt(m[2], 10)).padStart(2, '0')}-${String(
     parseInt(m[3], 10)
   ).padStart(2, '0')}`;
+}
+
+function isChildCategory(title: string, distKm: number | null): boolean {
+  const norm = normalizeText(title);
+  if (
+    /\b(picaros?|benxamin|benjamin|alevin|infantil|cadete|chupetin|escolar|peque|mini|infanti|sub-?\d+)\b/.test(
+      norm
+    )
+  ) {
+    return true;
+  }
+  return distKm !== null && distKm < 1.5;
+}
+
+async function fetchSportmaniacsDetail(raceUrl: string): Promise<SportmaniacsDetailEnrichment | null> {
+  if (!raceUrl || !raceUrl.includes('sportmaniacs.com')) return null;
+  const cached = detailCache.get(raceUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  try {
+    const res = await fetch(raceUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; PulseCoach/1.0)',
+        'Accept-Language': 'es-ES,es;q=0.9',
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+
+    // 1. Extraer modalidades reales desde bloques .event-card.summary-box
+    const rawModalities: SportmaniacsModality[] = [];
+    const chunks = html.split(/class="event-card\s+summary-box/i).slice(1);
+
+    for (const chunk of chunks) {
+      const h2Match = chunk.match(/<h2[^>]*class="event-title"[^>]*>([\s\S]*?)<\/h2>/i);
+      if (!h2Match) continue;
+      const h2Body = h2Match[1];
+
+      const beforeExtra = h2Body.split(/<div[^>]*class="extra-info"/i)[0] || h2Body;
+      const modTitle = decodeHtmlEntities(beforeExtra.replace(/<[^>]+>/g, ' '));
+      if (!modTitle) continue;
+
+      const distChunk = h2Body.split(/class="event-distance"[^>]*>/i)[1] || '';
+      const distText = decodeHtmlEntities(distChunk.split(/<\/div>/i)[0].replace(/<[^>]+>/g, ' '));
+      let distKm: number | null = null;
+      const distNumMatch = distText.match(/(\d+(?:[.,]\d+)?)\s*(km|k|m)\b/i);
+      if (distNumMatch) {
+        const val = parseFloat(distNumMatch[1].replace(',', '.'));
+        const unit = distNumMatch[2].toLowerCase();
+        if (Number.isFinite(val) && val > 0) {
+          distKm = unit === 'm' ? Number((val / 1000).toFixed(2)) : Number(val.toFixed(1));
+        }
+      }
+
+      const elevMatch = modTitle.match(/\+\s*(\d{2,5})\s*m\b/i);
+      const elevationGainM = elevMatch ? parseInt(elevMatch[1], 10) : undefined;
+
+      const shortModTitle = modTitle.replace(/\(\s*\+\d+m\s*\)/gi, '').trim();
+      const distLabel = distKm !== null ? `${distKm} km` : '';
+      const elevLabel = elevationGainM ? ` (+${elevationGainM}m)` : '';
+      const label = distLabel
+        ? shortModTitle
+          ? `${distLabel} · ${shortModTitle}${elevLabel}`
+          : `${distLabel}${elevLabel}`
+        : modTitle;
+
+      rawModalities.push({
+        title: modTitle,
+        distanceKm: distKm,
+        elevationGainM,
+        label,
+      });
+    }
+
+    const adultModalities = rawModalities.filter((m) => !isChildCategory(m.title, m.distanceKm));
+    const modalities = adultModalities.length > 0 ? adultModalities : rawModalities;
+
+    // 2. Extraer localidad/precio del JSON-LD SportsEvent
+    let locality: string | undefined;
+    let region: string | undefined;
+    let priceText: string | undefined;
+    const ldMatch = html.match(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/i);
+    if (ldMatch) {
+      try {
+        const parsed = JSON.parse(ldMatch[1]);
+        const ev = Array.isArray(parsed) ? parsed[0] : parsed;
+        const addr = ev?.location?.address;
+        if (addr?.addressLocality) locality = decodeHtmlEntities(String(addr.addressLocality));
+        if (addr?.addressRegion) region = decodeHtmlEntities(String(addr.addressRegion));
+        if (Array.isArray(ev?.offers) && ev.offers[0]?.price) {
+          priceText = `${ev.offers[0].price}${ev.offers[0].priceCurrency || '€'}`;
+        }
+      } catch {
+        // ignorar JSON-LD malformado
+      }
+    }
+
+    // 3. Nota breve de salida desde Información Básica
+    let scheduleNote: string | undefined;
+    const schedMatch = html.match(/Horario y lugar de la prueba[\s\S]{0,400}?<p[^>]*>([\s\S]*?)<\/p>/i);
+    if (schedMatch) {
+      scheduleNote = decodeHtmlEntities(schedMatch[1].replace(/<[^>]+>/g, ' ')).slice(0, 180);
+    }
+
+    const enrichment: SportmaniacsDetailEnrichment = {
+      modalities,
+      locality,
+      region,
+      priceText,
+      scheduleNote,
+    };
+    detailCache.set(raceUrl, { expiresAt: Date.now() + DETAIL_CACHE_TTL_MS, data: enrichment });
+    return enrichment;
+  } catch {
+    return null;
+  }
 }
 
 async function fetchSportmaniacsProvince(slug: string): Promise<RawDiscoveredEvent[]> {
@@ -309,7 +496,8 @@ async function fetchSportmaniacsProvince(slug: string): Promise<RawDiscoveredEve
       if (!isoDate) continue;
 
       const sport = inferSportFromText(name);
-      const officialDistanceKm = inferDistanceKmFromText(name, sport);
+      const explicitDistKm = extractExplicitDistanceKm(name);
+      const officialDistanceKm = explicitDistKm ?? inferDistanceKmFromText(name, sport);
       const coords = resolveLocationCoords(`${town} ${name}`, slug);
       const locationLabel = town ? `${town} (${coords.matchedTown ? coords.matchedTown.split('(')[1]?.replace(')', '') || slug : slug})` : coords.matchedTown || slug;
 
@@ -322,7 +510,7 @@ async function fetchSportmaniacsProvince(slug: string): Promise<RawDiscoveredEve
         lat: coords.lat,
         lng: coords.lng,
         officialDistanceKm,
-        distances: [`~${officialDistanceKm} km`],
+        distances: explicitDistKm !== null ? [`${explicitDistKm} km`] : ['Consultar distancias en web'],
         difficulty: inferDifficulty(sport, officialDistanceKm),
         status: 'Inscripciones Abiertas',
         platformName: 'Sportmaniacs',
@@ -381,8 +569,23 @@ async function fetchEmesportsGalicia(): Promise<RawDiscoveredEvent[]> {
 
         const cleanName = decodeHtmlEntities(obj.name);
         const sport = inferSportFromText(cleanName);
-        const officialDistanceKm = inferDistanceKmFromText(cleanName, sport);
+        const explicitDistKm = extractExplicitDistanceKm(cleanName);
+        const officialDistanceKm = explicitDistKm ?? inferDistanceKmFromText(cleanName, sport);
         const coords = resolveLocationCoords(cleanName, 'a-coruna');
+
+        // Buscar enlace directo de inscripción en el HTML cercano cuando exista
+        let directUrl = obj.url || 'https://emesports.es/eventos/';
+        if (obj.url) {
+          const slugPart = obj.url.split('/').filter(Boolean).pop() || '';
+          if (slugPart) {
+            const idx = html.indexOf(slugPart);
+            if (idx !== -1) {
+              const snippet = html.slice(idx, idx + 700);
+              const inscMatch = snippet.match(/href="(https:\/\/eventos\.emesports\.es\/inscripcion\/[^"]+)"/i);
+              if (inscMatch) directUrl = inscMatch[1];
+            }
+          }
+        }
 
         out.push({
           id: `eme-${normalizeText(obj['@id'] || cleanName).replace(/[^a-z0-9]+/g, '-').slice(0, 42)}-${isoDate}`,
@@ -393,11 +596,11 @@ async function fetchEmesportsGalicia(): Promise<RawDiscoveredEvent[]> {
           lat: coords.lat,
           lng: coords.lng,
           officialDistanceKm,
-          distances: [`~${officialDistanceKm} km`],
+          distances: explicitDistKm !== null ? [`${explicitDistKm} km`] : ['Consultar distancias en web'],
           difficulty: inferDifficulty(sport, officialDistanceKm),
           status: 'Inscripciones Abiertas',
           platformName: 'Emesports Galicia',
-          registrationUrl: obj.url || 'https://emesports.es/eventos/',
+          registrationUrl: directUrl,
           description: `Evento oficial en calendario Emesports Galicia (${coords.matchedTown || 'Galicia'}).`,
           source: 'live_emesports',
           hasGpxTrack: false,
@@ -695,17 +898,13 @@ export async function searchNearbyEvents(params: {
     deduped.push(item);
   }
 
+  // Pre-filtrar por fecha, radio y texto antes de enriquecer en vivo con fichas reales de Sportmaniacs
   const normQuery = normalizeText(q);
-  const sourcesSet = new Set<string>();
+  const preFiltered: Array<{ item: RawDiscoveredEvent; distanceFromUserKm: number; isPast: boolean }> = [];
 
-  const enriched: PopularEvent[] = [];
   for (const item of deduped) {
     const isPast = item.isoDate < todayIso;
     if (!includePast && isPast && item.source !== 'custom_user') {
-      continue;
-    }
-
-    if (sport !== 'all' && item.sport !== sport) {
       continue;
     }
 
@@ -720,6 +919,70 @@ export async function searchNearbyEvents(params: {
       if (!haystack.includes(normQuery)) {
         continue;
       }
+    }
+
+    preFiltered.push({ item, distanceFromUserKm, isPast });
+  }
+
+  // Enriquecer hasta 12 fichas cercanas de Sportmaniacs ANTES de filtrar por deporte y puntuar Coach Fit
+  const toEnrich = preFiltered
+    .filter((entry) => entry.item.source === 'live_sportmaniacs' && entry.item.registrationUrl)
+    .sort((a, b) => Number(a.isPast) - Number(b.isPast) || a.distanceFromUserKm - b.distanceFromUserKm)
+    .slice(0, 12);
+
+  await Promise.all(
+    toEnrich.map(async ({ item }) => {
+      const detail = await fetchSportmaniacsDetail(item.registrationUrl!);
+      if (!detail) return;
+
+      const numericDistances = detail.modalities
+        .map((m) => m.distanceKm)
+        .filter((d): d is number => d !== null && d > 0);
+      const maxDistanceKm = numericDistances.length > 0 ? Math.max(...numericDistances) : undefined;
+      const elevations = detail.modalities
+        .map((m) => m.elevationGainM)
+        .filter((e): e is number => typeof e === 'number' && e > 0);
+      const maxElevationM = elevations.length > 0 ? Math.max(...elevations) : undefined;
+      const modalityNames = detail.modalities.map((m) => m.title);
+
+      const enrichedSport = inferSportFromText(item.name, {
+        maxDistanceKm,
+        maxElevationM,
+        modalityNames,
+      });
+
+      item.sport = enrichedSport;
+      if (detail.modalities.length > 0) {
+        item.distances = detail.modalities.slice(0, 4).map((m) => m.label);
+      }
+      if (numericDistances.length > 0) {
+        item.officialDistanceKm = numericDistances[0];
+      } else {
+        item.officialDistanceKm = inferDistanceKmFromText(item.name, enrichedSport);
+      }
+      if (maxElevationM) {
+        item.elevationGainM = maxElevationM;
+      }
+      item.difficulty = inferDifficulty(enrichedSport, maxDistanceKm ?? item.officialDistanceKm);
+
+      if (detail.locality && detail.region) {
+        item.location = `${detail.locality} (${detail.region})`;
+      }
+      const descParts: string[] = [];
+      if (detail.scheduleNote) descParts.push(detail.scheduleNote);
+      if (detail.priceText) descParts.push(`Inscripción desde ${detail.priceText}.`);
+      if (descParts.length > 0) {
+        item.description = descParts.join(' ');
+      }
+    })
+  );
+
+  const sourcesSet = new Set<string>();
+  const enriched: PopularEvent[] = [];
+
+  for (const { item, distanceFromUserKm, isPast } of preFiltered) {
+    if (sport !== 'all' && item.sport !== sport) {
+      continue;
     }
 
     const { dateStr, month, day } = formatSpanishDateParts(item.isoDate);
