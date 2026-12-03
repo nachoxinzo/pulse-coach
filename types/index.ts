@@ -147,6 +147,12 @@ export interface PopularEvent {
   wikilocUrl?: string; // Enlace a tracks verificados en Wikiloc
   stravaSegmentUrl?: string; // Enlace a ruta o segmento oficial en Strava
   isVerifiedRoute?: boolean; // Trazado verificado sobre red vial real
+  isoDate?: string; // Fecha normalizada YYYY-MM-DD
+  lat?: number;
+  lng?: number;
+  source?: 'live_sportmaniacs' | 'live_emesports' | 'garmin_calendar' | 'custom_user' | 'curated_gpx';
+  isPast?: boolean;
+  hasGpxTrack?: boolean;
 }
 
 export interface GearComponent {

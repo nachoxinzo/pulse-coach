@@ -137,6 +137,28 @@ export async function initDb(): Promise<void> {
     )
   `);
   await db.execute(`CREATE INDEX IF NOT EXISTS idx_gear_user ON gear (user_id)`);
+
+  // 6. Tabla de eventos/carreras personalizadas del usuario
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS custom_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      sport TEXT NOT NULL,
+      iso_date TEXT NOT NULL,
+      location TEXT NOT NULL,
+      lat REAL NOT NULL,
+      lng REAL NOT NULL,
+      distance_km REAL NOT NULL,
+      elevation_gain_m INTEGER,
+      registration_url TEXT,
+      notes TEXT,
+      gpx_content TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+    )
+  `);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_custom_events_user ON custom_events (user_id)`);
   })().catch((err) => {
     initDbPromise = null;
     throw err;
@@ -612,6 +634,154 @@ export async function getUserGarminConnectionStatus(
   } catch {
     return { connected: false, needsReconnect: true };
   }
+}
+
+export interface CustomEventRecord {
+  id: string;
+  userId: string;
+  name: string;
+  sport: string;
+  isoDate: string;
+  location: string;
+  lat: number;
+  lng: number;
+  distanceKm: number;
+  elevationGainM?: number;
+  registrationUrl?: string;
+  notes?: string;
+  hasGpxTrack: boolean;
+  createdAt: string;
+}
+
+/**
+ * Lista los eventos personalizados creados por un usuario (sin cargar GPX pesado en memoria de lista).
+ */
+export async function getUserCustomEvents(userId: string): Promise<CustomEventRecord[]> {
+  const db = getDb();
+  await initDb();
+  const res = await db.execute({
+    sql: `
+      SELECT id, user_id, name, sport, iso_date, location, lat, lng, distance_km, elevation_gain_m, registration_url, notes,
+             CASE WHEN gpx_content IS NOT NULL AND length(gpx_content) > 0 THEN 1 ELSE 0 END AS has_gpx,
+             created_at
+      FROM custom_events
+      WHERE user_id = ?
+      ORDER BY iso_date ASC
+    `,
+    args: [userId],
+  });
+
+  return res.rows.map((r) => ({
+    id: String(r.id),
+    userId: String(r.user_id),
+    name: String(r.name),
+    sport: String(r.sport),
+    isoDate: String(r.iso_date),
+    location: String(r.location),
+    lat: Number(r.lat),
+    lng: Number(r.lng),
+    distanceKm: Number(r.distance_km),
+    elevationGainM: r.elevation_gain_m !== null && r.elevation_gain_m !== undefined ? Number(r.elevation_gain_m) : undefined,
+    registrationUrl: r.registration_url ? String(r.registration_url) : undefined,
+    notes: r.notes ? String(r.notes) : undefined,
+    hasGpxTrack: Number(r.has_gpx) === 1,
+    createdAt: String(r.created_at),
+  }));
+}
+
+/**
+ * Obtiene el GPX completo de un evento personalizado garantizando pertenencia al usuario.
+ */
+export async function getUserCustomEventGpx(userId: string, eventId: string): Promise<string | null> {
+  const db = getDb();
+  await initDb();
+  const res = await db.execute({
+    sql: 'SELECT gpx_content FROM custom_events WHERE id = ? AND user_id = ? LIMIT 1',
+    args: [eventId, userId],
+  });
+  if (res.rows.length === 0 || !res.rows[0].gpx_content) {
+    return null;
+  }
+  return String(res.rows[0].gpx_content);
+}
+
+/**
+ * Crea un evento personalizado para el usuario.
+ */
+export async function createUserCustomEvent(
+  userId: string,
+  input: {
+    name: string;
+    sport: string;
+    isoDate: string;
+    location: string;
+    lat: number;
+    lng: number;
+    distanceKm: number;
+    elevationGainM?: number;
+    registrationUrl?: string;
+    notes?: string;
+    gpxContent?: string;
+  }
+): Promise<CustomEventRecord> {
+  const db = getDb();
+  await initDb();
+  const id = `custom-${crypto.randomUUID()}`;
+  const createdAt = new Date().toISOString();
+
+  await db.execute({
+    sql: `
+      INSERT INTO custom_events (
+        id, user_id, name, sport, iso_date, location, lat, lng, distance_km, elevation_gain_m, registration_url, notes, gpx_content, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `,
+    args: [
+      id,
+      userId,
+      input.name,
+      input.sport,
+      input.isoDate,
+      input.location,
+      input.lat,
+      input.lng,
+      input.distanceKm,
+      input.elevationGainM ?? null,
+      input.registrationUrl ?? null,
+      input.notes ?? null,
+      input.gpxContent ?? null,
+      createdAt,
+    ],
+  });
+
+  return {
+    id,
+    userId,
+    name: input.name,
+    sport: input.sport,
+    isoDate: input.isoDate,
+    location: input.location,
+    lat: input.lat,
+    lng: input.lng,
+    distanceKm: input.distanceKm,
+    elevationGainM: input.elevationGainM,
+    registrationUrl: input.registrationUrl,
+    notes: input.notes,
+    hasGpxTrack: Boolean(input.gpxContent && input.gpxContent.length > 0),
+    createdAt,
+  };
+}
+
+/**
+ * Elimina un evento personalizado verificando pertenencia al usuario.
+ */
+export async function deleteUserCustomEvent(userId: string, eventId: string): Promise<boolean> {
+  const db = getDb();
+  await initDb();
+  const res = await db.execute({
+    sql: 'DELETE FROM custom_events WHERE id = ? AND user_id = ?',
+    args: [eventId, userId],
+  });
+  return (res.rowsAffected ?? 0) > 0;
 }
 
 

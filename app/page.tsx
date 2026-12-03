@@ -354,6 +354,13 @@ export default function Home() {
                 <EventsExplorer
                   metrics={metrics}
                   onSetTargetEvent={handleSetTargetEvent}
+                  isAuthenticated={Boolean(currentUser)}
+                  onPracticeRoute={(sport, distanceKm) => {
+                    setRouteSport(sport);
+                    setRouteDistanceKm(Math.max(3, Math.round(distanceKm)));
+                    setRouteMode('loop');
+                    setActiveTab('routes');
+                  }}
                 />
               </div>
             )}
