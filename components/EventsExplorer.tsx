@@ -24,6 +24,8 @@ import {
   Map as MapIcon,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   RefreshCw,
   Share2,
   Watch,
@@ -88,6 +90,52 @@ const RADIUS_OPTIONS: Array<{ value: number; label: string }> = [
 
 const DEMO_CUSTOM_EVENTS_KEY = 'pulse_demo_custom_events_v1';
 
+type DateHorizonPreset = '1m' | '3m' | '6m' | '12m' | 'custom';
+
+const DATE_HORIZON_OPTIONS: Array<{ id: DateHorizonPreset; label: string; days?: number }> = [
+  { id: '1m', label: '30 días', days: 30 },
+  { id: '3m', label: '3 meses', days: 90 },
+  { id: '6m', label: '6 meses', days: 180 },
+  { id: '12m', label: '12 meses', days: 365 },
+  { id: 'custom', label: 'Personalizado' },
+];
+
+const CALENDAR_MONTH_NAMES = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+const CALENDAR_MONTH_ABBR = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+
+function addDaysToIso(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function getSportDotColor(sport: SportType): string {
+  switch (sport) {
+    case 'mtb':
+      return '#EA580C';
+    case 'trail':
+      return '#15803D';
+    case 'cycling':
+      return '#0284C7';
+    default:
+      return '#4F46E5';
+  }
+}
+
 export function EventsExplorer({
   metrics,
   onSetTargetEvent,
@@ -103,6 +151,18 @@ export function EventsExplorer({
   const [maxDistanceKm, setMaxDistanceKm] = useState<number>(100);
   const [includePast, setIncludePast] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<'distance' | 'date' | 'fit'>('distance');
+
+  // Calendario y ventana temporal de búsqueda
+  const [datePreset, setDatePreset] = useState<DateHorizonPreset>('12m');
+  const [fromDate, setFromDate] = useState<string>(() => addDaysToIso(0));
+  const [toDate, setToDate] = useState<string>(() => addDaysToIso(365));
+  const [isCalendarOpen, setIsCalendarOpen] = useState<boolean>(true);
+  const [calendarMonth, setCalendarMonth] = useState<{ year: number; month: number }>(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+  const [selectedCalendarMonth, setSelectedCalendarMonth] = useState<string | null>(null);
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>(null);
 
   const [rawEvents, setRawEvents] = useState<PopularEvent[]>([]);
   const [activeSources, setActiveSources] = useState<string[]>([]);
@@ -155,6 +215,8 @@ export function EventsExplorer({
       label: center.label,
       radiusKm: String(maxDistanceKm),
       includePast: String(includePast),
+      fromDate,
+      toDate,
       vo2Max: String(metrics.vo2Max || 45),
       acwr: String(metrics.acwr || 1.0),
       readiness: String(metrics.trainingReadiness || 70),
@@ -210,6 +272,8 @@ export function EventsExplorer({
     center.label,
     maxDistanceKm,
     includePast,
+    fromDate,
+    toDate,
     metrics.vo2Max,
     metrics.acwr,
     metrics.trainingReadiness,
@@ -217,10 +281,23 @@ export function EventsExplorer({
     reloadNonce,
   ]);
 
-  // Filtrado reactivo instantáneo en cliente (insensible a tildes) y ordenación
-  const filteredEvents = useMemo(() => {
+  const handleSelectDatePreset = (preset: DateHorizonPreset) => {
+    setDatePreset(preset);
+    setSelectedCalendarDay(null);
+    setSelectedCalendarMonth(null);
+    const opt = DATE_HORIZON_OPTIONS.find((o) => o.id === preset);
+    if (opt?.days) {
+      const startIso = addDaysToIso(0);
+      const endIso = addDaysToIso(opt.days);
+      setFromDate(startIso);
+      setToDate(endIso);
+    }
+  };
+
+  // Filtrado base reactivo (radio, deporte y búsqueda sin tildes) para alimentar el calendario y los resúmenes mensuales
+  const baseFilteredEvents = useMemo(() => {
     const normQ = normalizeText(searchQuery);
-    const list = rawEvents.filter((event) => {
+    return rawEvents.filter((event) => {
       if (selectedSport !== 'all' && event.sport !== selectedSport) return false;
       if (
         maxDistanceKm < 500 &&
@@ -235,6 +312,65 @@ export function EventsExplorer({
         `${event.name} ${event.location} ${event.description} ${event.platformName}`
       );
       return haystack.includes(normQ);
+    });
+  }, [rawEvents, searchQuery, selectedSport, maxDistanceKm]);
+
+  // Resumen por mes para salto rápido en el calendario
+  const monthSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ev of baseFilteredEvents) {
+      const ym = ev.isoDate ? ev.isoDate.slice(0, 7) : '';
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        counts.set(ym, (counts.get(ym) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([ym, count]) => {
+        const [y, m] = ym.split('-');
+        const mIdx = Math.max(0, Math.min(11, parseInt(m, 10) - 1));
+        return { ym, year: parseInt(y, 10), monthIdx: mIdx, label: `${CALENDAR_MONTH_ABBR[mIdx]} ${y}`, count };
+      });
+  }, [baseFilteredEvents]);
+
+  const calendarEventsByDay = useMemo(() => {
+    const byDay = new Map<string, PopularEvent[]>();
+    for (const ev of baseFilteredEvents) {
+      if (!ev.isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(ev.isoDate)) continue;
+      const arr = byDay.get(ev.isoDate) || [];
+      arr.push(ev);
+      byDay.set(ev.isoDate, arr);
+    }
+    return byDay;
+  }, [baseFilteredEvents]);
+
+  const calendarGridDays = useMemo(() => {
+    const { year, month } = calendarMonth;
+    const firstDayOfMonth = new Date(year, month, 1);
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    // Lunes = 0 .. Domingo = 6
+    const startOffset = (firstDayOfMonth.getDay() + 6) % 7;
+    const cells: Array<{ iso: string | null; dayNum: number | null }> = [];
+    for (let i = 0; i < startOffset; i++) {
+      cells.push({ iso: null, dayNum: null });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      cells.push({ iso, dayNum: d });
+    }
+    return cells;
+  }, [calendarMonth]);
+
+  // Filtrado final aplicando día o mes seleccionado en el calendario y ordenación
+  const filteredEvents = useMemo(() => {
+    const list = baseFilteredEvents.filter((event) => {
+      if (selectedCalendarDay) {
+        return event.isoDate === selectedCalendarDay;
+      }
+      if (selectedCalendarMonth) {
+        return event.isoDate?.startsWith(selectedCalendarMonth);
+      }
+      return true;
     });
 
     const sorted = [...list];
@@ -251,7 +387,7 @@ export function EventsExplorer({
       });
     }
     return sorted;
-  }, [rawEvents, searchQuery, selectedSport, maxDistanceKm, sortBy]);
+  }, [baseFilteredEvents, selectedCalendarDay, selectedCalendarMonth, sortBy]);
 
   // Sugerencias Top del Coach entre eventos próximos (dentro del radio)
   const coachTopSuggestions = useMemo(() => {
@@ -801,7 +937,11 @@ export function EventsExplorer({
               <button
                 key={qc.label}
                 type="button"
-                onClick={() => setCenter(qc)}
+                onClick={() => {
+                  setCenter(qc);
+                  setSelectedCalendarDay(null);
+                  setSelectedCalendarMonth(null);
+                }}
                 className={`min-h-[36px] px-3 py-1 rounded-full text-xs font-semibold transition-all border ${
                   active
                     ? 'bg-primary text-primary-foreground border-primary'
@@ -928,6 +1068,221 @@ export function EventsExplorer({
             )}
           </div>
         </div>
+      </div>
+
+      {/* CALENDARIO DE BÚSQUEDA POR FECHAS Y HORIZONTE TEMPORAL */}
+      <div className="bg-card p-4 sm:p-5 rounded-2xl border border-border/70 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Calendar className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-foreground">Calendario de Búsqueda</h3>
+              <p className="text-[11px] text-muted-foreground">
+                Amplía la ventana temporal para descubrir retos de toda la temporada 2026–2027.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setIsCalendarOpen((o) => !o)}
+            className="min-h-[38px] px-3 py-1.5 rounded-full bg-muted/60 hover:bg-muted text-foreground border border-border/70 text-xs font-semibold flex items-center gap-1.5 self-start sm:self-auto transition-all"
+          >
+            <Calendar className="w-3.5 h-3.5 text-primary" />
+            <span>{isCalendarOpen ? 'Ocultar vista mensual' : 'Mostrar vista mensual'}</span>
+            {isCalendarOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+
+        {/* Selector de horizonte temporal + Rango Desde / Hasta */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-semibold text-muted-foreground mr-1">Horizonte:</span>
+            {DATE_HORIZON_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleSelectDatePreset(opt.id)}
+                className={`min-h-[38px] px-3 py-1.5 rounded-full text-xs font-bold transition-all border ${
+                  datePreset === opt.id
+                    ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                    : 'bg-muted/50 text-foreground border-border/70 hover:bg-muted'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {datePreset === 'custom' && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="flex items-center gap-1.5">
+                <span className="text-muted-foreground font-semibold">Desde:</span>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => {
+                    setFromDate(e.target.value);
+                    setSelectedCalendarDay(null);
+                    setSelectedCalendarMonth(null);
+                  }}
+                  className="min-h-[42px] px-2.5 py-1.5 rounded-xl border border-border bg-background text-base sm:text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </label>
+              <label className="flex items-center gap-1.5">
+                <span className="text-muted-foreground font-semibold">Hasta:</span>
+                <input
+                  type="date"
+                  value={toDate}
+                  onChange={(e) => {
+                    setToDate(e.target.value);
+                    setSelectedCalendarDay(null);
+                    setSelectedCalendarMonth(null);
+                  }}
+                  className="min-h-[42px] px-2.5 py-1.5 rounded-xl border border-border bg-background text-base sm:text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {/* Saltos rápidos por mes con conteo */}
+        {monthSummary.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            <span className="text-[11px] font-semibold text-muted-foreground mr-1">Meses con carreras:</span>
+            {monthSummary.map((ms) => {
+              const isSelectedMonth = selectedCalendarMonth === ms.ym && !selectedCalendarDay;
+              return (
+                <button
+                  key={ms.ym}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCalendarDay(null);
+                    setCalendarMonth({ year: ms.year, month: ms.monthIdx });
+                    setSelectedCalendarMonth((curr) => (curr === ms.ym ? null : ms.ym));
+                  }}
+                  className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-semibold border transition-all tabular-nums ${
+                    isSelectedMonth
+                      ? 'bg-primary text-primary-foreground border-primary'
+                      : 'bg-secondary/70 hover:bg-secondary text-foreground border-border/70'
+                  }`}
+                >
+                  {ms.label} ({ms.count})
+                </button>
+              );
+            })}
+
+            {(selectedCalendarDay || selectedCalendarMonth) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCalendarDay(null);
+                  setSelectedCalendarMonth(null);
+                }}
+                className="min-h-[34px] px-3 py-1 rounded-full text-xs font-bold text-primary hover:underline"
+              >
+                Ver todo el rango
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Cuadrícula mensual interactiva */}
+        {isCalendarOpen && (
+          <div className="p-3 sm:p-4 rounded-xl bg-muted/30 border border-border/60 space-y-3">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() =>
+                  setCalendarMonth((prev) =>
+                    prev.month === 0
+                      ? { year: prev.year - 1, month: 11 }
+                      : { year: prev.year, month: prev.month - 1 }
+                  )
+                }
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full border border-border/70 bg-card hover:bg-muted text-foreground transition-colors"
+                aria-label="Mes anterior"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+
+              <span className="text-sm font-bold text-foreground">
+                {CALENDAR_MONTH_NAMES[calendarMonth.month]} {calendarMonth.year}
+              </span>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setCalendarMonth((prev) =>
+                    prev.month === 11
+                      ? { year: prev.year + 1, month: 0 }
+                      : { year: prev.year, month: prev.month + 1 }
+                  )
+                }
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full border border-border/70 bg-card hover:bg-muted text-foreground transition-colors"
+                aria-label="Mes siguiente"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold text-muted-foreground">
+              {['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map((d) => (
+                <div key={d} className="py-1">
+                  {d}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-1">
+              {calendarGridDays.map((cell, idx) => {
+                if (!cell.iso || cell.dayNum === null) {
+                  return <div key={`empty-${idx}`} className="min-h-[44px]" />;
+                }
+                const dayEvents = calendarEventsByDay.get(cell.iso) || [];
+                const isSelected = selectedCalendarDay === cell.iso;
+                const hasEvents = dayEvents.length > 0;
+                const uniqueSports = Array.from(new Set(dayEvents.map((e) => e.sport))).slice(0, 3);
+
+                return (
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    disabled={!hasEvents}
+                    title={hasEvents ? dayEvents.map((e) => e.name).join(' · ') : undefined}
+                    onClick={() => {
+                      if (!hasEvents) return;
+                      setSelectedCalendarMonth(null);
+                      setSelectedCalendarDay((curr) => (curr === cell.iso ? null : cell.iso));
+                    }}
+                    className={`min-h-[44px] rounded-xl border flex flex-col items-center justify-center gap-1 transition-all tabular-nums ${
+                      isSelected
+                        ? 'bg-primary text-primary-foreground border-primary font-bold shadow-xs'
+                        : hasEvents
+                        ? 'bg-primary/10 hover:bg-primary/20 text-foreground border-primary/35 font-bold cursor-pointer'
+                        : 'bg-card/60 text-muted-foreground/70 border-border/40 cursor-default'
+                    }`}
+                  >
+                    <span className="text-xs leading-none">{cell.dayNum}</span>
+                    {hasEvents && (
+                      <div className="flex items-center gap-0.5">
+                        {uniqueSports.map((sp) => (
+                          <span
+                            key={sp}
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{ backgroundColor: isSelected ? '#FCFDFB' : getSportDotColor(sp) }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {loadError && (

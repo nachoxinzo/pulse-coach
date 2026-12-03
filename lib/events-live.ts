@@ -162,6 +162,8 @@ export function inferSportFromText(
     norm.includes('xc marathon') ||
     norm.includes('bike marathon') ||
     norm.includes('san silveira btt') ||
+    norm.includes('transgalaica') ||
+    norm.includes('iron rider') ||
     norm.includes('bicicleta de montana') ||
     norm.includes('en bici')
   ) {
@@ -173,6 +175,8 @@ export function inferSportFromText(
     norm.includes('gran fondo') ||
     norm.includes('marcha ciclista') ||
     norm.includes('cicloturista') ||
+    norm.includes('ultracycling') ||
+    norm.includes('clasica') ||
     norm.includes('gravel') ||
     norm.includes('strade')
   ) {
@@ -617,14 +621,87 @@ async function fetchEmesportsGalicia(): Promise<RawDiscoveredEvent[]> {
   }
 }
 
-async function fetchGarminCalendarDiscovered(userId: string): Promise<RawDiscoveredEvent[]> {
+async function fetchMagmasportsGalicia(): Promise<RawDiscoveredEvent[]> {
+  const cacheKey = 'magmasports:galicia';
+  const cached = livePortalCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+
+  try {
+    const res = await fetch('https://www.magmasports.es/spa/eventos.php', {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; PulseCoach/1.0)',
+        'Accept-Language': 'es-ES,es;q=0.9',
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return [];
+    const html = await res.text();
+
+    const blocks = html.split('<div class="event-content">').slice(1);
+    const out: RawDiscoveredEvent[] = [];
+
+    for (const block of blocks) {
+      const snippet = block.slice(0, 1100);
+      const hrefMatch = snippet.match(/href="(https?:\/\/magmasports\.es\/[^"]+)"/i);
+      const titleMatch = snippet.match(/<h3[^>]*class="title"[^>]*>([\s\S]*?)<\/h3>/i);
+      const cleanName = decodeHtmlEntities((titleMatch?.[1] || '').replace(/<[^>]+>/g, ' '));
+      if (!cleanName) continue;
+
+      const dateMatch = snippet.match(/(\d{2})-(\d{2})-(\d{4})/);
+      if (!dateMatch) continue;
+      const isoDate = `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}`;
+
+      const timeMatch = snippet.match(/Inicio\s+(\d{1,2}:\d{2})/i);
+      const sport = inferSportFromText(cleanName);
+      const explicitDistKm = extractExplicitDistanceKm(cleanName);
+      const officialDistanceKm = explicitDistKm ?? inferDistanceKmFromText(cleanName, sport);
+      const coords = resolveLocationCoords(cleanName, 'pontevedra');
+
+      out.push({
+        id: `magma-${normalizeText(cleanName).replace(/[^a-z0-9]+/g, '-').slice(0, 42)}-${isoDate}`,
+        name: cleanName,
+        sport,
+        isoDate,
+        location: coords.matchedTown || 'Galicia',
+        lat: coords.lat,
+        lng: coords.lng,
+        officialDistanceKm,
+        distances: explicitDistKm !== null ? [`${explicitDistKm} km`] : ['Consultar distancias en web'],
+        difficulty: inferDifficulty(sport, officialDistanceKm),
+        status: 'Inscripciones Abiertas',
+        platformName: 'Magmasports Galicia',
+        registrationUrl: hrefMatch ? hrefMatch[1] : 'https://www.magmasports.es/spa/eventos.php',
+        description: `Evento oficial en Magmasports Galicia${
+          timeMatch ? ` (Inicio ${timeMatch[1]}h)` : ''
+        } · ${coords.matchedTown || 'Galicia'}.`,
+        source: 'live_magmasports',
+        hasGpxTrack: false,
+      });
+    }
+
+    livePortalCache.set(cacheKey, { expiresAt: Date.now() + CACHE_TTL_MS, data: out });
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchGarminCalendarDiscovered(
+  userId: string,
+  fromDate?: string,
+  toDate?: string
+): Promise<RawDiscoveredEvent[]> {
   try {
     const garmin = await getGarminClient(userId);
     if (!garmin) return [];
 
-    const today = new Date();
-    const nextYear = new Date(today.getTime() + 365 * 86400000);
-    const events = await garmin.listCalendarEvents(today, nextYear).catch(() => null);
+    const start = fromDate ? new Date(`${fromDate}T00:00:00Z`) : new Date();
+    const end = toDate
+      ? new Date(`${toDate}T23:59:59Z`)
+      : new Date(start.getTime() + 540 * 86400000);
+    const events = await garmin.listCalendarEvents(start, end).catch(() => null);
     if (!Array.isArray(events) || events.length === 0) return [];
 
     const out: RawDiscoveredEvent[] = [];
@@ -820,6 +897,8 @@ export async function searchNearbyEvents(params: {
   sport?: SportType | 'all';
   q?: string;
   includePast?: boolean;
+  fromDate?: string;
+  toDate?: string;
   vo2Max?: number;
   acwr?: number;
   trainingReadiness?: number;
@@ -835,6 +914,8 @@ export async function searchNearbyEvents(params: {
     sport = 'all',
     q = '',
     includePast = false,
+    fromDate,
+    toDate,
     vo2Max = 45,
     acwr = 1.0,
     trainingReadiness,
@@ -844,12 +925,13 @@ export async function searchNearbyEvents(params: {
   const todayIso = new Date().toISOString().slice(0, 10);
   const provinceSlugs = findNearbyProvinceSlugs(lat, lng, radiusKm, radiusKm >= 500 ? 6 : 4);
   const distToGaliciaKm = haversineKm(lat, lng, 42.75, -7.86);
-  const fetchEmesports = distToGaliciaKm <= radiusKm + 140 || radiusKm >= 500;
+  const fetchGaliciaPortals = distToGaliciaKm <= radiusKm + 140 || radiusKm >= 500;
 
-  const [smBatches, emesportsEvents, garminEvents, customRecords] = await Promise.all([
+  const [smBatches, emesportsEvents, magmasportsEvents, garminEvents, customRecords] = await Promise.all([
     Promise.all(provinceSlugs.map((slug) => fetchSportmaniacsProvince(slug))),
-    fetchEmesports ? fetchEmesportsGalicia() : Promise.resolve([]),
-    userId ? fetchGarminCalendarDiscovered(userId) : Promise.resolve([]),
+    fetchGaliciaPortals ? fetchEmesportsGalicia() : Promise.resolve([]),
+    fetchGaliciaPortals ? fetchMagmasportsGalicia() : Promise.resolve([]),
+    userId ? fetchGarminCalendarDiscovered(userId, fromDate, toDate) : Promise.resolve([]),
     userId ? getUserCustomEvents(userId).catch(() => []) : Promise.resolve([]),
   ]);
 
@@ -883,6 +965,7 @@ export async function searchNearbyEvents(params: {
   const combined: RawDiscoveredEvent[] = [
     ...customEvents,
     ...garminEvents,
+    ...magmasportsEvents,
     ...emesportsEvents,
     ...smBatches.flat(),
     ...curatedEvents,
@@ -898,14 +981,22 @@ export async function searchNearbyEvents(params: {
     deduped.push(item);
   }
 
-  // Pre-filtrar por fecha, radio y texto antes de enriquecer en vivo con fichas reales de Sportmaniacs
+  // Pre-filtrar por ventana de fechas, radio y texto antes de enriquecer en vivo con fichas reales de Sportmaniacs
   const normQuery = normalizeText(q);
+  const effectiveFrom = includePast ? '2020-01-01' : fromDate || todayIso;
+  const effectiveTo = toDate || '2099-12-31';
   const preFiltered: Array<{ item: RawDiscoveredEvent; distanceFromUserKm: number; isPast: boolean }> = [];
 
   for (const item of deduped) {
     const isPast = item.isoDate < todayIso;
     if (!includePast && isPast && item.source !== 'custom_user') {
       continue;
+    }
+
+    if (item.source !== 'custom_user') {
+      if (item.isoDate < effectiveFrom || item.isoDate > effectiveTo) {
+        continue;
+      }
     }
 
     const distanceFromUserKm = haversineKm(lat, lng, item.lat, item.lng);

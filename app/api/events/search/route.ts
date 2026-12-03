@@ -32,6 +32,10 @@ export async function GET(req: Request) {
     const rawSport = (searchParams.get('sport') || 'all').trim();
     const q = (searchParams.get('q') || '').trim().slice(0, 100);
     const includePast = searchParams.get('includePast') === 'true';
+    const rawFrom = (searchParams.get('fromDate') || '').trim();
+    const rawTo = (searchParams.get('toDate') || '').trim();
+    const fromDate = /^\d{4}-\d{2}-\d{2}$/.test(rawFrom) ? rawFrom : undefined;
+    const toDate = /^\d{4}-\d{2}-\d{2}$/.test(rawTo) ? rawTo : undefined;
     const vo2Max = parseFloat(searchParams.get('vo2Max') || '45');
     const acwr = parseFloat(searchParams.get('acwr') || '1.0');
     const readiness = parseFloat(searchParams.get('readiness') || '70');
@@ -71,6 +75,8 @@ export async function GET(req: Request) {
       sport,
       q,
       includePast,
+      fromDate,
+      toDate,
       vo2Max: Number.isFinite(vo2Max) ? vo2Max : 45,
       acwr: Number.isFinite(acwr) ? acwr : 1.0,
       trainingReadiness: Number.isFinite(readiness) ? readiness : undefined,
@@ -82,6 +88,7 @@ export async function GET(req: Request) {
         success: true,
         center: { lat, lng, label: centerLabel },
         radiusKm,
+        dateRange: { fromDate: fromDate || null, toDate: toDate || null },
         events: result.events,
         sources: result.sourcesUsed,
       },

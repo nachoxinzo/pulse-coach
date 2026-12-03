@@ -150,7 +150,7 @@ export interface PopularEvent {
   isoDate?: string; // Fecha normalizada YYYY-MM-DD
   lat?: number;
   lng?: number;
-  source?: 'live_sportmaniacs' | 'live_emesports' | 'garmin_calendar' | 'custom_user' | 'curated_gpx';
+  source?: 'live_sportmaniacs' | 'live_emesports' | 'live_magmasports' | 'garmin_calendar' | 'custom_user' | 'curated_gpx';
   isPast?: boolean;
   hasGpxTrack?: boolean;
 }
